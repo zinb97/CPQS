@@ -18,3 +18,7 @@ clusters:
     name: 株洲
     province: 湖南省
     location: [113.1, 27.8]
+  - id: guidian
+    name: 桂电
+    province: 桂林省
+    location: [110.3, 25.3]

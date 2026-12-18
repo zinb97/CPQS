@@ -19,21 +19,13 @@ scrape_configs:
     static_configs:
       - targets: ["192.168.10.31:8080"]
 
-  - job_name: 'node-keda-cluster'
-    static_configs:
-      - targets:
-          - '101.34.209.104:9111'
-          - '101.34.209.104:9115'
-          - '192.168.10.31:9100'
-        labels:
-          cluster: 'keda'
-          location: "changsha"
-
   - job_name: 'node-changsha-cluster'
     static_configs:
       - targets:
-          - '101.34.209.104:9112'
-          - '101.34.209.104:9113'
+          - '36.137.29.152:9111'
+          - '36.137.29.152:9112'
+          - '36.137.29.152:9113'
+          - '36.137.29.152:9114'
         labels:
           cluster: 'changsha'
           location: "changsha"
@@ -41,16 +33,46 @@ scrape_configs:
   - job_name: 'node-zhuzhou-cluster'
     static_configs:
       - targets:
-          - '101.34.209.104:9122'
-          - '101.34.209.104:9123'
+          - '134.175.151.196:9112'
+          - '134.175.151.196:9113'
         labels:
           cluster: 'zhuzhou'
           location: "zhuzhou"
 
+  - job_name: 'node-orangePI-cluster'
+    static_configs:
+      - targets:
+          - '62.234.30.254:9151'
+          - '62.234.30.254:9152'
+        labels:
+          cluster: 'orangePI'
+          location: "changsha"
+
+  - job_name: 'node-keda-cluster'
+    static_configs:
+      - targets:
+          - '134.175.151.196:9111'
+          - '134.175.151.196:9115'
+        labels:
+          cluster: 'keda'
+          location: "changsha"
+
+  - job_name: 'node-guidian-cluster'
+    static_configs:
+      - targets:
+          - '62.234.30.254:9100'
+        labels:
+          cluster: 'guidian'
+          location: "guilin"
+
   - job_name: 'node-shenyang-cluster'
     static_configs:
       - targets:
-          - '101.34.209.104:9114'
+          - '101.34.209.104:9110'
+          - '101.34.209.104:9111'
+          - '101.34.209.104:9121'
+          - '101.34.209.104:9122'
+          - '101.34.209.104:9123'
           - '101.34.209.104:9124'
         labels:
           cluster: 'shenyang'

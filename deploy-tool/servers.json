@@ -8,11 +8,11 @@
   "strict_host_key_checking": "accept-new",
   "exclude": [],
   "group": {
-    "dep": ["X1", "X2", "X3", "X4", "X5", "L1", "L2", "L3", "L4"],
-    "exe": ["X1", "X2", "X3", "X4", "X5", "L1", "L2", "L3", "L4", "S1"],
-    "xfusion": ["X1", "X2", "X3", "X4", "X5"],
-    "hello": ["L1", "L2", "L3", "L4"],
-    "kd": ["S1", "S2"]
+    "kd": ["X1", "X5"],
+    "zz": ["X2", "X3"],
+    "sy": ["L2", "L3", "sy1", "sy2", "sy3", "sy4"],
+    "sy1": ["sy1", "sy2", "sy3", "sy4"],
+    "bpi": ["bpi1", "bpi2"]
   },
   "tasks": {
     "collector": {
@@ -27,69 +27,81 @@
   "servers": [
     {
       "name": "X1",
-      "host": "S501.site",
+      "host": "134.175.151.196",
       "port": 1011,
       "user": "xfusion"
     },
     {
+      "name": "X5",
+      "host": "134.175.151.196",
+      "port": 1015,
+      "user": "xfusion"
+    },
+    {
       "name": "X2",
-      "host": "S501.site",
+      "host": "134.175.151.196",
       "port": 1012,
       "user": "xfusion"
     },
     {
       "name": "X3",
-      "host": "S501.site",
+      "host": "134.175.151.196",
       "port": 1013,
       "user": "xfusion"
     },
     {
-      "name": "X4",
-      "host": "S501.site",
-      "port": 1014,
-      "user": "xfusion"
-    },
-    {
-      "name": "X5",
-      "host": "S501.site",
-      "port": 1015,
-      "user": "xfusion"
-    },
-    {
-      "name": "L1",
-      "host": "S501.site",
-      "port": 1021,
-      "user": "hello"
+      "name": "gd",
+      "host": "182.91.14.5",
+      "port": 5282,
+      "user": "guet"
     },
     {
       "name": "L2",
-      "host": "S501.site",
+      "host": "101.34.209.104",
       "port": 1022,
       "user": "hello"
     },
     {
       "name": "L3",
-      "host": "S501.site",
+      "host": "101.34.209.104",
       "port": 1023,
       "user": "hello"
     },
     {
-      "name": "L4",
-      "host": "S501.site",
-      "port": 1024,
-      "user": "hello"
-    },
-    {
-      "name": "S1",
-      "host": "192.168.10.31",
-      "port": 22,
+      "name": "sy1",
+      "host": "101.34.209.104",
+      "port": 20021,
       "user": "u"
     },
     {
-      "name": "S2",
-      "host": "192.168.10.232",
-      "port": 22,
+      "name": "sy2",
+      "host": "101.34.209.104",
+      "port": 20022,
       "user": "u"
+    },
+    {
+      "name": "sy3",
+      "host": "101.34.209.104",
+      "port": 20023,
+      "user": "u"
+    },
+    {
+      "name": "sy4",
+      "host": "101.34.209.104",
+      "port": 20024,
+      "user": "u"
+    },
+    {
+      "name": "bpi1",
+      "host": "62.234.30.254",
+      "port": 1051,
+      "user": "HwHiAiUser"
+    },
+    {
+      "name": "bpi2",
+      "host": "62.234.30.254",
+      "port": 1052,
+      "user": "HwHiAiUser"
     }
   ]
 }
