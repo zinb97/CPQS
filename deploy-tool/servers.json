@@ -12,7 +12,8 @@
     "zz": ["X2", "X3"],
     "sy": ["L2", "L3", "sy1", "sy2", "sy3", "sy4"],
     "sy1": ["sy1", "sy2", "sy3", "sy4"],
-    "bpi": ["bpi1", "bpi2"]
+    "bpi": ["bpi1", "bpi2"],
+    "cs": ["cs1", "cs2", "cs3", "cs4"]
   },
   "tasks": {
     "collector": {
@@ -102,6 +103,30 @@
       "host": "62.234.30.254",
       "port": 1052,
       "user": "HwHiAiUser"
+    },
+    {
+      "name": "cs1",
+      "host": "36.137.29.152",
+      "port": 6000,
+      "user": "chenyuansheng"
+    },
+    {
+      "name": "cs2",
+      "host": "36.137.29.152",
+      "port": 6001,
+      "user": "chenyuansheng"
+    },
+    {
+      "name": "cs3",
+      "host": "36.137.29.152",
+      "port": 6002,
+      "user": "chenyuansheng"
+    },
+    {
+      "name": "cs4",
+      "host": "36.137.29.152",
+      "port": 6003,
+      "user": "chenyuansheng"
     }
   ]
 }

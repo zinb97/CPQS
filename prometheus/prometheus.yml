@@ -22,10 +22,10 @@ scrape_configs:
   - job_name: 'node-changsha-cluster'
     static_configs:
       - targets:
-          - '36.137.29.152:9111'
-          - '36.137.29.152:9112'
-          - '36.137.29.152:9113'
-          - '36.137.29.152:9114'
+          - '36.137.29.152:9100'
+          - '36.137.29.152:9101'
+          - '36.137.29.152:9102'
+          - '36.137.29.152:9103'
         labels:
           cluster: 'changsha'
           location: "changsha"
