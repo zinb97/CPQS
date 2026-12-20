@@ -14,7 +14,7 @@ python3 -m py_compile deploy-tool/deploy.py
 
 # 启动服务（开发环境）
 cd collector && python metrics_exporter.py --port 9100
-cd backen && uvicorn app.main:app --host 0.0.0.0 --port 8080
+cd backen && uvicorn app.main:app --host 0.0.0.0 --port 8000
 cd QoSController && ryu-manager QoSController.py --wsapi-port 8080 --observe-links
 
 # 部署到远端服务器
@@ -65,7 +65,7 @@ collector/metrics_exporter.py :9100         QoSController/QoSController.py :8080
 backen/app/prometheus/client.py    backen/routers/shells.py
 (PromQL 查 node_* / qos_*)          /network → iframe 到 192.168.10.31:8080（地址见 Settings）
         ▼                          （即 QoSController 的 vis-network Web UI）
-backen FastAPI :8080 (SSR + /api/metrics/*)
+backen FastAPI :8000 (SSR + /api/metrics/*)
 ```
 
 **backen 不直连 collector / QoSController，必须经由 Prometheus 中转。** 修改任一端时不要绕过这一约束。
@@ -88,6 +88,7 @@ backen FastAPI :8080 (SSR + /api/metrics/*)
 - **端口映射下的主机标识**：服务器大量共用同一批 IP（`134.175.151.196` / `101.34.209.104` / `62.234.30.254` / `36.137.29.152`），Prometheus `instance` 标签形如 `101.34.209.104:9111`，**只有端口能区分机器**。约定：界面主标识用**主机名**（`node_uname_info{nodename=...}`，由 `app/prometheus/targets.py` 的 `node_hostnames()` 解析；`api.py` 里的 `_node_hostnames()` 是薄封装，转发到同一个函数，**与 `/health` 端点同源，别再写一份**），`ip:port` 只作副标识；URL、路由、PromQL 一律用完整的 `ip:port`，只传裸 IP 有歧义（后端兜底会挑在线的那台，见 `api.py` 的 `_match_instance_by_ip`）。前端改 URL 时**不要剥掉端口**，否则会跳到同 IP 的另一台机器。
 - `backen/app/routers/shells.py` 的 `/network` 默认指向 `http://192.168.10.31:8080/`，与 QoSController 的 `--wsapi-port 8080` 是**同一 host:port**（该端口同时是 RYU WS 端口和 Web 可视化端口）。backen 不做代理，控制器没起来这个页面就是空白 iframe。四个壳的地址**都不写死在代码里**，而是放在 `Settings`（`SHELL_NETWORK_URL` / `SHELL_TASK_URL` / `SHELL_TELEMETRY_URL` / `SHELL_COMPUTE_URL`），请求时从 `app.state.settings` 取，改环境变量即生效。默认的 `192.168.10.31` 是**内网直连**地址，其余三个走 NAT 入口 `101.34.209.104`。**实测 `101.34.209.104:8080` 没有 frp 映射（连接不通）**，控制器的 8080 目前只有内网可达；外网访问 backen 时 `/network` 的 iframe 会空白，需先加 frpc 映射再把 `SHELL_NETWORK_URL` 指过去
 - `prometheus/prometheus.yml` 里的 `scrape_configs` 决定了 `cluster` / `location` / `job` 标签的来源，**这些标签由 Prometheus 注入，collector 与控制器自己都不上报**。缺 `cluster` 标签会导致 `by(cluster)` 聚合（资源管控中心整套 `q_cluster_*` PromQL）返回空。
+- **仓库里的 `prometheus/prometheus.yml` 不是运行中的那份**——本机 Prometheus 跑在 Docker 容器里（`prom/prometheus`，`--config.file=/etc/prometheus/prometheus.yml`），容器把宿主机的 **`/opt/prometheus/prometheus.yml`** 挂载进去。两者内容基本一致（仅 job 顺序不同），但**改仓库那份对运行实例零影响**，改完必须同步到 `/opt/prometheus/prometheus.yml` 并 reload Prometheus（`POST http://127.0.0.1:9090/-/reload`）。另注意本机 `collector/metrics_exporter.py` 监听 9100，但两份配置都**没有**把 `127.0.0.1:9100` 列为抓取目标，所以本机这 80 核 / 125 GiB 不计入大屏
 - 指标名分裂是有意为之：主机/GPU 用 `node_exporter` / DCGM 标准命名，网络侧用 `qos_` 前缀自研命名。
 
 ## 启动方式
@@ -104,7 +105,7 @@ ryu-manager QoSController.py ofctl_rest.py --wsapi-port 8080 --observe-links   #
 
 # backen
 cd backen && pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8080
+uvicorn app.main:app --host 0.0.0.0 --port 8000
 
 # netSim（sudo 必需：创建 netns + ovs-vsctl）
 cd netSim && sudo python3 cmnet.py --scale medium
@@ -117,6 +118,7 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 
 - `collector/metrics_exporter.py` 通过 `from host_collector import ...`（裸导入）加载同目录模块，**不能用 `python -m collector.metrics_exporter` 启动**，工作目录必须为 `collector/`。
 - `netSim/cmnet.py` 同理，是脚本而非包（无 `__init__.py`）。
+- **端口不要撞车**：QoSController 的 `--wsapi-port` 默认 **8080**（Web UI + REST + `/metrics` 全在这个端口），backen 用 **8000**。同机部署时 backen 若也起 8080 会直接 `address already in use`。backen 也**没有** systemd 单元 / crontab / nginx 反代，`deploy-tool/servers.json` 的 `tasks` 里也只有 `collector`——大屏目前靠手工启动
 - 多终端联调：终端 A 跑控制器，终端 B 跑 `sudo python3 cmnet.py --controller-ip 127.0.0.1`。
 - `backen` 也能 `python -m app.main`（自带 `uvicorn.run(reload=True)`）。
 
@@ -180,7 +182,9 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 - **前端资源的真实位置在 `backen/app/` 下，不是 `backen/` 下**：`app/templates/`（base/dashboard/health/shell/clusters/cluster_detail/host_detail/resource_base）与 `app/static/`（css/js/data/china.json）。`main.py` 用 `BASE_DIR = Path(__file__).resolve().parent`（即 `app/`）挂载 Jinja2 与 `/static`，`PROJECT_DIR = BASE_DIR.parent`（即 `backen/`）只用于定位 `config/cluster_locations.yaml`。**`backen/templates/` 是空目录残留**、`backen/static/` 根本不存在
 - **`backen/README.md` 有三处过时，别照着它写**：目录树仍写 `backen/templates/`+`backen/static/`（实际在 `app/` 下）；API 表只列 9 个 `/api/metrics` 端点、**漏了 `/qos`**（实际 10 个）；环境变量表只列 4 个、**漏了 `NETWORK_RATED_MBPS` 与 4 个 `SHELL_*_URL`**（实际 9 个）。以本文档为准
 - `cache_response()` **只设 `Cache-Control` 响应头**（`cards_cache_s=4` / `charts_cache_s=28`），**不是服务端缓存**——没有内存存储、没有 TTL、没有 single-flight。每次轮询都真实打到 Prometheus，别把它当性能优化手段
-- 前端是原生 JS + ECharts（CDN），**无构建步骤**；SSR 首屏填充初始快照后靠轮询 5s / 30s
+- 前端是原生 JS + ECharts，**无构建步骤**；SSR 首屏填充初始快照后靠轮询 5s / 30s
+- **ECharts 必须用本地 vendor 副本，不要改回 CDN**：`app/static/vendor/echarts.min.js`（5.5.0，Apache-2.0，来自 npm `echarts@5.5.0` 的 `dist/echarts.min.js`）。模板引用 `/static/vendor/echarts.min.js`。**本环境无外网出口**——`cdn.jsdelivr.net` / `unpkg.com` DNS 与连接均超时（`registry.npmmirror.com` 反而可达），而 `<script src="https://...">` 是**解析阻塞**的：CDN 不通时浏览器要等连接超时才执行 `dashboard.js`，整页看起来就是"加载不出数据"。Google Fonts 同理已从 `base.html` 移除（`variables.css` 的字体栈已有 `PingFang SC`/`Microsoft YaHei`/monospace 回退）。需要其它 ECharts 版本时用 `npm pack echarts@<ver>`（npmmirror 源）解出 `dist/echarts.min.js` 覆盖，并确认 `echarts.graphic.LinearGradient` 等 API 仍在
+- **集群数据与 ECharts 解耦**：`dashboard.js` 的 `refreshMapData()` 独立轮询 `/api/metrics/map`，**不能**塞回 `initMap()`——后者开头有 `typeof echarts === 'undefined'` 早退，一旦 ECharts 加载失败，里面的 fetch 不执行，「算力中心负载 TOP6」列表和「节点状态」药丸（两者本来不需要 ECharts）会跟着一起空白
 
 **大屏排障要点**：PromQL 写错是**静默失败**。聚合函数必须小写（`sum()` 而非 `SUM()`，大写会被 Prometheus 判解析错误返回 422）；指标名写错则返回空向量。两种情况都会被 `raise_for_status()` + `asyncio.gather(return_exceptions=True)` 吞掉，表现为指标卡显示 "—" 且**无任何报错**。改 PromQL 后若卡片仍空，先确认指标在 QoSController/collector 的 `/metrics` 中真实存在。
 

@@ -405,6 +405,36 @@
     mapChart.setOption(buildMapOption());
   }
 
+  // 集群数据（/api/metrics/map）的获取**故意不放在 initMap() 里**：
+  // initMap() 开头有 `typeof echarts === 'undefined'` 早退，一旦 ECharts 加载
+  // 失败，里面的 fetch 根本不会执行，于是「算力中心负载 TOP6」列表和
+  // 「节点状态」药丸（这两者都不需要 ECharts）会跟着一起空白。
+  // 本函数与 ECharts 解耦：数据到手就渲染列表，图表存在时顺带刷新。
+  async function refreshMapData() {
+    try {
+      const r = await fetch('/api/metrics/map');
+      const data = await r.json();
+      allClusters = (data.clusters || []).filter(
+        (c) => Array.isArray(c.location) && c.location.length === 2,
+      );
+      renderComputeList();
+      renderNodePills();
+      // 资源环图的数据源也是 allClusters，而它在 initResourceChart() 首屏
+      // 渲染时还是空数组（initMap 里 await china.json 让出了事件循环，
+      // 资源图先于地图数据完成首绘）。这里数据到位后立刻重绘一次，
+      // 否则同一屏上饼图空着、右侧列表却已有数据，且要等 30s 轮询才更新。
+      if (resourceChart && resourceChart._raw) {
+        resourceChart._raw();
+      }
+      // 地图图表已就绪时才重绘（ECharts 不可用时本函数照常工作）
+      if (mapChart) {
+        mapChart.setOption(buildMapOption(), true);
+      }
+    } catch (e) {
+      console.error('地图数据加载失败:', e);
+    }
+  }
+
   async function initMap() {
     const el = $('#chartMap');
     if (!el || typeof echarts === 'undefined') return;
@@ -419,29 +449,12 @@
       return;
     }
 
-    async function refresh() {
-      try {
-        const r = await fetch('/api/metrics/map');
-        const data = await r.json();
-        allClusters = (data.clusters || []).filter(
-          (c) => Array.isArray(c.location) && c.location.length === 2,
-        );
-        mapChart.setOption(buildMapOption(), true);
-        renderComputeList();
-        renderNodePills();
-        // 资源环图的数据源也是 allClusters，而它在 initResourceChart() 首屏
-        // 渲染时还是空数组（initMap 里 await china.json 让出了事件循环，
-        // 资源图先于地图数据完成首绘）。这里数据到位后立刻重绘一次，
-        // 否则同一屏上饼图空着、右侧列表却已有数据，且要等 30s 轮询才更新。
-        if (resourceChart && resourceChart._raw) {
-          resourceChart._raw();
-        }
-      } catch (e) {
-        console.error('地图数据加载失败:', e);
-      }
+    // 等集群数据到位再首绘，避免先画一张空地图再被覆盖
+    if (allClusters.length) {
+      mapChart.setOption(buildMapOption(), true);
+    } else {
+      await refreshMapData();
     }
-    refresh();
-    setInterval(refresh, CHARTS_MS);
 
     mapChart.on('click', (params) => {
       if (params.componentType !== 'geo') return;
@@ -865,6 +878,10 @@
     setInterval(refreshKpi, CARDS_MS);
     refreshAlerts();
     setInterval(refreshAlerts, CARDS_MS);
+    // 集群数据轮询独立于 ECharts：即使图表起不来，TOP6 列表与节点状态
+    // 药丸仍要有数据
+    refreshMapData();
+    setInterval(refreshMapData, CHARTS_MS);
 
     // 网页全屏切换：按钮 + Esc 退出
     const fsBtn = $('#dsFullscreen');

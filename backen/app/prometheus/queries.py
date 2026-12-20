@@ -48,6 +48,12 @@ Q_LINKS_BANDWIDTH = "sum(qos_link_bandwidth_usage_bits)"
 # 与上一条口径一致（都是「全部有向边之和」），两者相除即网络平均利用率。
 Q_LINKS_CAPACITY = "sum(qos_link_capacity_bits)"
 
+# 逐条链路的额定速率（**不聚合**）。`sum(...)` 会把 src_dpid/dst_dpid 标签
+# 聚合掉，只剩一个无标签的总量；而 /api/metrics/links 需要按 (src,dst) 拆开
+# 填 capacity_bps，聚合后的结果匹配不上 → 每条链路的 capacity_bps 都是 null。
+# Q_LINKS_CAPACITY（求和）留给 QoS 端点的「带宽余量」维度用。
+Q_LINKS_CAPACITY_PER_LINK = "qos_link_capacity_bits"
+
 
 # ===== 告警事件 =====
 Q_EVENTS = "ALERTS"

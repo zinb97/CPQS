@@ -25,6 +25,7 @@ from app.prometheus.queries import (
     Q_LINKS,
     Q_LINKS_BANDWIDTH,
     Q_LINKS_CAPACITY,
+    Q_LINKS_CAPACITY_PER_LINK,
     Q_LINKS_LOSS,
     Q_LINKS_LOSS_CONFIGURED,
     Q_LINKS_QUALITY,
@@ -453,7 +454,7 @@ async def links_quality(request: Request) -> JSONResponse:
     delay_results, loss_results, cap_results = await asyncio.gather(
         _safe_query(request, Q_LINKS_QUALITY),
         _safe_query(request, Q_LINKS_LOSS),
-        _safe_query(request, Q_LINKS_CAPACITY),
+        _safe_query(request, Q_LINKS_CAPACITY_PER_LINK),
     )
 
     links: dict[tuple[str, str], dict[str, Any]] = {}
