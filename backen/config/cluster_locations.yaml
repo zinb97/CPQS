@@ -22,3 +22,7 @@ clusters:
     name: 桂电
     province: 桂林省
     location: [110.3, 25.3]
+  - id: orangePI
+    name: 香橙派
+    province: 湖南省
+    location: [113.3, 28.1]

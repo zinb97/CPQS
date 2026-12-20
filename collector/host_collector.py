@@ -454,9 +454,9 @@ class HostCollector:
         return int(fields[1])
 
     def _read_cpu_info(self) -> tuple[dict, tuple]:
-        """读取 CPU 型号、频率上限与拓扑 → (info, (flags, vendor_id))。
+        """读取 CPU 型号、频率与拓扑 → (info, (flags, vendor_id))。
 
-        型号与拓扑来自 /proc/cpuinfo；频率上限来自 cpufreq（kHz → MHz）。
+        型号与拓扑来自 /proc/cpuinfo；实际频率从 cpu MHz 字段读取（所有核的平均值）。
         cpufreq 在部分虚拟机/容器中不存在，此时仅上报型号与拓扑，不编造频率。
 
         flags 不作为标签上报（约 60 个 flag 会把 node_cpu_info 的标签集撑爆），
@@ -467,6 +467,7 @@ class HostCollector:
         sockets: set = set()
         siblings = cores = 0
         flags = vendor = ''
+        cpu_mhz_values: list = []
 
         for line in self._read_lines('/proc/cpuinfo'):
             if ':' not in line:
@@ -485,6 +486,11 @@ class HostCollector:
                 flags = value
             elif key == 'vendor_id' and not vendor:
                 vendor = value
+            elif key == 'cpu MHz':
+                try:
+                    cpu_mhz_values.append(float(value))
+                except (ValueError, TypeError):
+                    pass
 
         n_sockets = len(sockets) or 1
         info['sockets'] = n_sockets
@@ -493,6 +499,10 @@ class HostCollector:
             info['physical_cores'] = cores * n_sockets
             if siblings:
                 info['threads_per_core'] = max(1, round(siblings / cores))
+
+        # 保存实际 CPU 频率（所有核的平均值，单位 MHz）
+        if cpu_mhz_values:
+            info['cpu_mhz'] = sum(cpu_mhz_values) / len(cpu_mhz_values)
 
         cpufreq = '/sys/devices/system/cpu/cpu0/cpufreq'
         for key, filename in (
@@ -508,20 +518,22 @@ class HostCollector:
     def _read_cpu_flops(self, cpu_info: dict, cpu_flags: tuple) -> dict:
         """推导 CPU 峰值算力 → {precision: FLOPS/s}。
 
-        peak = physical_cores × 基础频率GHz × 每核每周期 FLOP 数。
+        peak = physical_cores × 实际频率GHz × 每核每周期 FLOP 数。
 
         缺 physical_cores（部分虚拟化环境的 /proc/cpuinfo 没有 `cpu cores`）或
-        型号名里解析不出基础频率时返回空 dict，对应指标直接不发——宁可没有，
-        也不要发一个编造出来的数字。
+        cpu_mhz（从 /proc/cpuinfo 的 cpu MHz 字段读取）时返回空 dict，
+        对应指标直接不发——宁可没有，也不要发一个编造出来的数字。
         """
         cores = cpu_info.get('physical_cores')
-        base_ghz = _parse_base_ghz(cpu_info.get('model_name'))
-        if not cores or not base_ghz:
+        cpu_mhz = cpu_info.get('cpu_mhz')
+        if not cores or not cpu_mhz:
             return {}
+        # MHz 转换为 GHz
+        freq_ghz = cpu_mhz / 1000.0
         flags, vendor = cpu_flags
         per_cycle = _flops_per_cycle(flags, vendor)
         return {
-            precision: float(cores) * base_ghz * 1e9 * flops
+            precision: float(cores) * freq_ghz * 1e9 * flops
             for precision, flops in per_cycle.items()
         }
 

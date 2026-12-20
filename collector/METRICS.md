@@ -45,7 +45,7 @@
 |------|------|------|
 | `node_cpu_cores` | — | 逻辑核数（由 `/proc/stat` 的 `cpuN` 行数得出） |
 | `node_cpu_seconds_total` | `mode` | 各模式累计 CPU 时间（**秒**）。`mode` ∈ user/nice/system/idle/iowait/irq/softirq/steal，**全核心聚合，没有 cpu 标签** |
-| `node_cpu_info` | `model_name,sockets,cores_per_socket,physical_cores,threads_per_core,max_mhz,min_mhz` | 型号与拓扑信息，值恒为 1 |
+| `node_cpu_info` | `model_name,sockets,cores_per_socket,physical_cores,threads_per_core,cpu_mhz,max_mhz,min_mhz` | 型号与拓扑信息，值恒为 1。`cpu_mhz` 是实际运行频率（所有核平均值），`max_mhz`/`min_mhz` 来自 cpufreq |
 | `node_cpu_flops_peak` | `precision` | CPU 峰值算力（FLOPS/s），`precision` ∈ fp32/fp64 |
 
 **口径提示**
@@ -57,9 +57,9 @@
   `ignoring(mode)` 不能省。
 - `iowait` **不单独扣除**——它表示 CPU 在等 I/O，但仍然消耗了时间片，算「忙碌」。
   这与 `top` / node_exporter 一致。
-- `node_cpu_flops_peak` = 物理核数 × 基础频率(Hz) × 每核每周期 FLOP 数。
-  - 基础频率取型号名里的 `@ x.xxGHz`（TOP500 惯例以基础频率计，表示「装了多少算力」，
-    是静态容量值，不随睿频抖动）；解析不出就**不发这个指标**，不猜。
+- `node_cpu_flops_peak` = 物理核数 × 实际频率(Hz) × 每核每周期 FLOP 数。
+  - **实际频率**：从 `/proc/cpuinfo` 的 `cpu MHz` 字段读取（所有核的平均值），
+    反映当前实际运行频率（包括睿频、节能等动态调整）。读取不到就**不发这个指标**，不猜。
   - 每核每周期 FLOP：AVX-512 → fp32 32 / fp64 16；AVX2 → fp32 16 / fp64 8；
     兜底 2 / 1。
   - **AMD 护栏**：Zen 4/5 在 `/proc/cpuinfo` 里宣称 `avx512f`，实际是 2×256-bit

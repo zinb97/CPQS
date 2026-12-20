@@ -19,7 +19,7 @@ cd QoSController && ryu-manager QoSController.py --wsapi-port 8080 --observe-lin
 
 # 部署到远端服务器
 python3 deploy-tool/deploy.py check --all              # 只读预检
-python3 deploy-tool/deploy.py deploy --target D1       # 部署到单台
+python3 deploy-tool/deploy.py deploy --target X1       # 部署到单台
 python3 deploy-tool/deploy.py deploy --all --restart-tasks  # 部署到全部并重启
 python3 deploy-tool/deploy.py status --all             # 查看远端任务状态
 ```
@@ -30,8 +30,9 @@ python3 deploy-tool/deploy.py status --all             # 查看远端任务状�
 |------|------|
 | `collector/METRICS.md` | 指标清单（改采集逻辑后必须同步更新） |
 | `backen/app/prometheus/queries.py` | 所有 PromQL 定义 |
+| `backen/app/prometheus/targets.py` | 目标枚举 + 主机名映射（`api.py` 与 `/health` 共用） |
 | `prometheus/prometheus.yml` | cluster/location 标签来源 |
-| `deploy-tool/servers.json` | 服务器列表与后台任务定义 |
+| `deploy-tool/servers.json` | 服务器列表、分组与后台任务定义 |
 | `backen/config/cluster_locations.yaml` | 集群元数据（经纬度、省份） |
 | `QoSController/CLAUDE.md` | 控制器子模块文档（REST API、DPID 规范） |
 
@@ -71,7 +72,8 @@ backen FastAPI :8080 (SSR + /api/metrics/*)
 
 关键耦合点（改动时务必同步检查）：
 
-- `backen/app/prometheus/queries.py` 中的 `Q_SWITCHES`/`Q_LINKS`/`Q_HOSTS`/`Q_PACKET_IN`/`Q_LATENCY_RANGE` 是 **`qos_*` 指标，由 QoSController 的 `/metrics` 提供**。改名会静默返回空值（不报错，前端只显示空状态）。
+- `backen/app/prometheus/queries.py` 中的 `Q_SWITCHES`/`Q_LINKS`/`Q_HOSTS`/`Q_PACKET_IN`/`Q_LINKS_QUALITY` 是 **`qos_*` 指标，由 QoSController 的 `/metrics` 提供**。改名会静默返回空值（不报错，前端只显示空状态）。
+- **控制器实际暴露的 `qos_*` 指标有 30 个左右，只列这 5 个会漏**：注册表在 `QoSController.py` 的模块级代码块里，`/metrics` 由 `controllers/MetricsController.py` 走 `prometheus_client.generate_latest()` 吐出全部。除上表的链路类外，还有 `qos_rules_active`/`qos_rules_total`/`qos_rules_with_sla`/`qos_rules_metered`/`qos_rule_sla_compliance`/`qos_rule_sla_ratio`、`qos_lb_evaluated_total`/`qos_lb_reroutes_total`/`qos_lb_skipped_total`/`qos_lb_cycle_duration_seconds`/`qos_lb_cycle_rules`、`qos_routing_decisions_total`/`qos_routing_decision_seconds`/`qos_routing_weight`、`qos_compute_load_ratio`/`qos_link_predicted_util_ratio`、`qos_multicast_groups`/`qos_multicast_flows`、`qos_network_total_bandwidth_bits`/`qos_network_total_capacity_bits`、`qos_controller_uptime_seconds`、`qos_topology_updates_total`/`qos_topology_update_duration_seconds`、`qos_switch_flows_installed`。**要用哪个先去控制器注册表里查真实指标名**，别照着 backen 侧的常量名反推
 - **`qos_link_*` 的「实测」与「配置」之分**（改链路采集方式时务必同步 backen 侧）：
 
   | 指标 | 性质 | 来源 |
@@ -83,7 +85,7 @@ backen FastAPI :8080 (SSR + /api/metrics/*)
   | `qos_link_delay_ms` | **配置** | netem 的 delay 参数。被动采集拿不到 RTT。**实测时延由 `backen` 的 `GET /health` 页面在浏览器侧主动探测给出**（浏览器 → 各采集器）；QoS 雷达里的「时延」维度仍评的是这个配置值 |
 
   推论：`qos_link_delay_ms` 恒定不变时，QoS 雷达的「时延」「抖动」两个维度**永远是满分**——它们现在评的是配置值，不是实测值。别当实测结果读。
-- **端口映射下的主机标识**：所有服务器共用同一批 IP，Prometheus `instance` 标签形如 `101.34.209.104:9111`，**只有端口能区分机器**。约定：界面主标识用**主机名**（`node_uname_info{nodename=...}`，由 `_node_hostnames()` 解析），`ip:port` 只作副标识；URL、路由、PromQL 一律用完整的 `ip:port`，只传裸 IP 有歧义（后端兜底会挑在线的那台，见 `_match_instance_by_ip`）。前端改 URL 时**不要剥掉端口**，否则会跳到同 IP 的另一台机器。
+- **端口映射下的主机标识**：服务器大量共用同一批 IP（`134.175.151.196` / `101.34.209.104` / `62.234.30.254` / `36.137.29.152`），Prometheus `instance` 标签形如 `101.34.209.104:9111`，**只有端口能区分机器**。约定：界面主标识用**主机名**（`node_uname_info{nodename=...}`，由 `app/prometheus/targets.py` 的 `node_hostnames()` 解析；`api.py` 里的 `_node_hostnames()` 是薄封装，转发到同一个函数，**与 `/health` 端点同源，别再写一份**），`ip:port` 只作副标识；URL、路由、PromQL 一律用完整的 `ip:port`，只传裸 IP 有歧义（后端兜底会挑在线的那台，见 `api.py` 的 `_match_instance_by_ip`）。前端改 URL 时**不要剥掉端口**，否则会跳到同 IP 的另一台机器。
 - `backen/app/routers/shells.py` 的 `/network` 默认指向 `http://192.168.10.31:8080/`，与 QoSController 的 `--wsapi-port 8080` 是**同一 host:port**（该端口同时是 RYU WS 端口和 Web 可视化端口）。backen 不做代理，控制器没起来这个页面就是空白 iframe。四个壳的地址**都不写死在代码里**，而是放在 `Settings`（`SHELL_NETWORK_URL` / `SHELL_TASK_URL` / `SHELL_TELEMETRY_URL` / `SHELL_COMPUTE_URL`），请求时从 `app.state.settings` 取，改环境变量即生效。默认的 `192.168.10.31` 是**内网直连**地址，其余三个走 NAT 入口 `101.34.209.104`。**实测 `101.34.209.104:8080` 没有 frp 映射（连接不通）**，控制器的 8080 目前只有内网可达；外网访问 backen 时 `/network` 的 iframe 会空白，需先加 frpc 映射再把 `SHELL_NETWORK_URL` 指过去
 - `prometheus/prometheus.yml` 里的 `scrape_configs` 决定了 `cluster` / `location` / `job` 标签的来源，**这些标签由 Prometheus 注入，collector 与控制器自己都不上报**。缺 `cluster` 标签会导致 `by(cluster)` 聚合（资源管控中心整套 `q_cluster_*` PromQL）返回空。
 - 指标名分裂是有意为之：主机/GPU 用 `node_exporter` / DCGM 标准命名，网络侧用 `qos_` 前缀自研命名。
@@ -110,7 +112,7 @@ cd netSim && sudo python3 cmnet.py --scale medium
 # deploy-tool（在项目根目录执行）
 python3 deploy-tool/deploy.py list
 python3 deploy-tool/deploy.py check --all
-python3 deploy-tool/deploy.py deploy --target D1 --dry-run
+python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 ```
 
 - `collector/metrics_exporter.py` 通过 `from host_collector import ...`（裸导入）加载同目录模块，**不能用 `python -m collector.metrics_exporter` 启动**，工作目录必须为 `collector/`。
@@ -125,15 +127,18 @@ python3 deploy-tool/deploy.py deploy --target D1 --dry-run
 - `references/*.html` — 旧版独立 Dashboard（`大屏.html` / `集群管理平台.html`），已被 `backen/` 取代，仅作历史参考
 - `doc/` — 科研文档（研究目标、测试大纲 + `images/`），非代码，改动前先确认是否属于交付物
 - `QoSController/` — git 子模块（见上表）。**允许直接修改**（2026-11 起取消「改动应在上游仓库做」的限制）：控制器侧的指标口径、采集方式需要与 backen 同步改，分两处维护成本高于收益。改动后 `git status` 会显示 `QoSController` 为 modified 属正常；需要同步到上游时在子模块目录内单独提交。**本 checkout 中子模块已初始化**（`git submodule status` 有输出，目录内含 `QoSController.py` / `ofctl_rest.py` / `controllers/` 等文件），需要上游文件时可直接读；若显示 `-`（未初始化）才需 `git submodule update --init`
-  - **控制器跑在 Python 3.8**（`/usr/bin/python3.8 /usr/local/bin/ryu-manager`，不是系统默认的 3.10）。3.8 不支持 `float | None` 语法，写类型标注要用 `Optional[float]`；`ryu`/`eventlet` 在 3.10 下也装不起来（`collections.MutableMapping` 已移除），**改控制器代码必须用 3.8 验证**
+  - **控制器跑在 Python 3.8**（`/usr/bin/python3.8 /usr/local/bin/ryu-manager`，不是系统默认的 3.10）。3.8 不支持 `float | None` 语法，写类型标注要用 `Optional[float]`；`ryu`/`eventlet` 在 3.10 下也装不起来（`collections.MutableMapping` 已移除），**改控制器代码必须用 3.8 验证**。注意 3.8 这条约束**在子模块内没有任何记录**（无 shebang、无文档声明），依据全在子模块外：`ryu-manager` 的 shebang 与 `ryu` 装在 `/usr/local/lib/python3.8/dist-packages/`
+  - **`--wsapi-port` 不是控制器自己的参数**——`QoSController.py` 里没有 argparse，它是 `ryu-manager`（`ryu/app/wsgi.py`）的选项，默认 8080。所以 `/metrics`、Web UI、REST 全在这个 ryu-manager 端口上
+  - **`QoSController/algo/` 是纯函数包**（`routing.py` 多目标加权 Dijkstra / `predict.py` EWMA+最小二乘趋势预测 / `deterministic.py`），与 ryu 解耦，控制器按 `ALGO_AVAILABLE` 可选导入、缺失时优雅降级。`QoSController/CLAUDE.md` **没有收录这个目录**
+  - **`QoSController/CLAUDE.md` 有两处过时**：它声称存在 `app/` 目录（`ofctl_rest.py` 依赖之），实际 `ofctl_rest.py` 直接 import `ryu.lib.ofctl_v1_*`，仓库里没有 `app/`；它的 DPID 格式串 `00000000{L1}{L2:02x}0001` 只有 15 个 hex，而代码实际产出 16 个（`00000000{level:02x}{idx:02x}0001`，level 占 2 位）
 - `.claude/` — Claude Code 配置（`settings.json` 强制全程简体中文回复），已 `.gitignore`
 - `.idea/` — PyCharm 项目配置（已 `.gitignore`）
 
 ## collector/ 架构要点
 
 - `host_collector.py` — `HostCollector` 类。分三层：`_read_*` 各读一个 procfs/sysfs 数据源 → `_emit_*` 翻译成指标文本 → `collect()`/`to_json()`/`to_prometheus()`。**指标名与内部字段的映射写成常量表**（`_MEMORY_METRICS`/`_DISK_*_METRICS`/`_NET_FIELDS` 等），新增指标改表即可。
-- `gpu_collector.py` — `GpuCollector` 类，通过 `pynvml` 调用 NVML，覆盖 `DCGM_FI_DEV_*` 指标。指标定义是一张 `(指标名, 取值器)` 的声明式表。`to_prometheus(**_kwargs)` 忽略多余 kwargs，便于上层统一调用。**pynvml 是可选依赖**：`import pynvml` 包在 try/except 里，失败时 `PYNVML_AVAILABLE=False`、`GpuCollector.available=False`，`to_prometheus()` 返回空串——主机侧 `node_*` 指标照常上报。exporter 启动时打一条 `[WARN]` 提示缺 GPU 指标（避免「这台机没 GPU」与「采集器装坏了」混淆）。
-- `promtext.py` — Prometheus 文本曝光格式的写出工具。**标签值的转义只此一处**（`_escape_label_value`）：漏转义会让 Prometheus 拒收整次抓取、该 target 全部指标丢失。
+- `gpu_collector.py` — `GpuCollector` 类，通过 `pynvml` 调用 NVML，覆盖 `DCGM_FI_DEV_*` 指标。指标定义是一张 `(指标名, 取值器)` 的声明式表。`to_prometheus(**_kwargs)` 忽略多余 kwargs，便于上层统一调用。**pynvml 是可选依赖**：`import pynvml` 包在 try/except 里，失败时 `PYNVML_AVAILABLE=False`、`GpuCollector.available=False`，`to_prometheus()` 返回空串（实际是 `"\n"`，exporter 侧会 rstrip+过滤空段，等效于空）——主机侧 `node_*` 指标照常上报。exporter 启动时打一条 `[WARN]` 提示缺 GPU 指标（避免「这台机没 GPU」与「采集器装坏了」混淆）。
+- `promtext.py` — Prometheus 文本曝光格式的写出工具。**标签值的转义只此一处**（`escape_label_value()`，注意没有下划线前缀）：漏转义会让 Prometheus 拒收整次抓取、该 target 全部指标丢失。
 - `metrics_exporter.py` — `MetricsHandler` (`BaseHTTPRequestHandler`) + `MetricsServer` (`ThreadingHTTPServer`)。采集器列表挂在**服务器实例**上（不是 handler 的类属性），避免可变类属性做全局状态。用多线程版（非 `HTTPServer`）：单线程版会被一个慢连接阻塞所有抓取。**采集器实例被所有 HTTP 线程共享**，故 `HostCollector`/`GpuCollector` 都必须「局部组装、整体赋值」`self._data`——边采边改会让并发抓取读到半成品快照。
 - **指标清单见 `collector/METRICS.md`**（采集了哪些内容、每个指标什么含义、口径与陷阱、backen 侧的 PromQL 对照）。改采集逻辑或新增指标后**必须同步更新该文件**；文档里提到的指标名要与 `/metrics` 实际输出严格一致（可用脚本比对）。
 - 采集器的 `GET /health` 返回 `OK`，是 backen「浏览器侧时延测量」页的探测目标；该响应带 `Timing-Allow-Origin: *` + `Access-Control-Allow-Origin: *`（前者让浏览器跨源场景也能拿到 DNS/TCP握手/首字节分段耗时——没有它浏览器会把分段字段清零，页面只能给「总耗时」；后者让响应体可读——只回 `OK`，无敏感信息）。**`/metrics` 不带这两个头**。改了采集器要 `deploy.py deploy --all --restart-tasks` 才会生效
@@ -143,9 +148,12 @@ python3 deploy-tool/deploy.py deploy --target D1 --dry-run
 - 磁盘 `sectors_read`/`sectors_written` 在 `to_prometheus()` 中 `×512` 转字节
 - 磁盘 `io_time_ms` `/1000` 转秒
 - 磁盘**只上报最上层块设备**（`_disk_skip_devices()`）：分区、RAID 成员盘、LVM/device-mapper 中间层全部过滤，否则同一份 IO 会被按层重复累加，`node_disk_*_bytes_total` 成倍虚高。判定靠 sysfs 的 `holders`/`slaves`/`partition` 层次关系，不猜设备名；`/sys` 不可见时**不过滤**（宁可少过滤也不丢指标）——**绝不能因为读不到 `/sys/block` 就让整次抓取失败**，否则该主机的全部指标都会消失
-- 网卡错误/丢包计数（`node_network_{receive,transmit}_{errs,drop}_total`）与磁盘 discard/flush 计数（`node_disk_discard*` / `node_disk_flush*`）**只在内核提供对应列时才发射**——「不支持」与「计数为 0」是两回事
+- **磁盘 discard/flush 计数**（`node_disk_discards_*` / `node_disk_flushes_*`，注意是复数）**只在内核提供对应列时才发射**（代码按 `ext` 标志位判断）——「不支持」与「计数为 0」是两回事
+- **网卡错误/丢包计数**（`node_network_{receive,transmit}_{errs,drop}_total`）则是**无条件发射**的——`/proc/net/dev` 的列数固定，不需要条件判断
 - 计数器无 `# HELP`/`# TYPE` 头（Prometheus 自动推断）
-- `node_uname_info` / `node_os_info` / `node_dmi_info` 的标签值**已做引号/反斜杠转义**（`_escape_label_value()`）
+- `node_uname_info` / `node_os_info` / `node_dmi_info` 的标签值**已做引号/反斜杠转义**（`promtext.escape_label_value()`）
+- **GPU 侧：`DCGM_FI_DRIVER_VERSION` 是标签，不是指标**——它是附加在每个 `DCGM_FI_DEV_*` 指标上的标签（值为驱动版本串），PromQL 里查 `DCGM_FI_DRIVER_VERSION` 会返回空向量。GPU 指标另有 `gpu`/`UUID`/`pci_bus_id`/`device`/`modelName`/`hostname` 标签；卡数用 `count by(cluster) (DCGM_FI_DEV_GPU_UTIL)`
+- **`collector/METRICS.md` 与代码的一致性范围**：文档逐条列出**显式发射**的指标（81 个：18 个 `DCGM_FI_DEV_*` + `node_gpu_flops_peak` + 53 个主机侧 + 9 个协议栈家族的代表名），而 `/proc/net/{snmp,netstat,sockstat}` 的约 290 个内核计数器是**整表透传**、在文档第「协议栈计数」节用命名规则 `node_<表名>_<协议>_<字段名>` 描述，不逐条列举。校验时按「文档提到的都真实存在」比，别按「文档列全了所有指标」比
 
 数据源列表（/etc/os-release, /sys/class/dmi/id/*, /proc/stat, /proc/loadavg, /proc/meminfo, /proc/net/{snmp,dev,sockstat,netstat}, /proc/diskstats, /proc/mounts, /sys/class/thermal/thermal_zone*）和过滤规则（跳过 `loop*`, `lo`, `br*`, `docker*`, `veth*`, `b.*`，磁盘按 top-level 规则过滤）详见 `host_collector.py` 的 `_collect_all()` 与各 `_read_*` 方法。
 
@@ -156,18 +164,21 @@ python3 deploy-tool/deploy.py deploy --target D1 --dry-run
   - `routers/resource.py` — 资源管控中心**原生页面**（`/resource` 重定向到 `/resource/clusters`，另有 cluster/host 详情页）
   - `routers/shells.py` — **4 个** iframe 壳：`/network`、`/task`、`/telemetry`、`/compute`（`/resource` 已不在此列）
   - `routers/api.py` — **10 个** JSON 端点（prefix `/api/metrics`）：`overview`、`bandwidth`、`map`、`links`、**`qos`**、`events`、以及资源管控用的 `clusters`、`clusters/{cluster_id}`、`hosts/{instance:path}/timeseries`、`hosts/{instance:path}`
-  - `routers/health.py` — `GET /health`（= `/health/browser`）：**浏览器侧时延测量页**（`templates/health.html` + `static/js/health.js` + `static/css/health.css`）。时延由**运行浏览器的设备**实测——服务器端测不到「客户端 → 其它服务器」这条路径（那是客户端的网络出口），只能由浏览器自己 `fetch(mode:'no-cors')` 探测采集器的 `GET /health`，每台采样 `HEALTH_PROBE_SAMPLES`(默认3) 次
+  - `routers/health.py` — `GET /health`（= `/health/browser`）：**浏览器侧时延测量页**（`app/templates/health.html` + `app/static/js/health.js` + `app/static/css/health.css`）。时延由**运行浏览器的设备**实测——服务器端测不到「客户端 → 其它服务器」这条路径（那是客户端的网络出口），只能由浏览器自己 `fetch(mode:'no-cors')` 探测采集器的 `GET /health`，每台采样 `HEALTH_PROBE_SAMPLES`(默认3) 次
     - **主指标 = TCP 握手 RTT**（`connectEnd - connectStart`），浏览器能拿到的最接近 ping 的量（不含 DNS/HTTP 往返/服务端处理）；另列 DNS、首字节(TTFB)、总耗时（用户感知）、采样波动。JS 不能建裸 TCP、不能发 ICMP，**没有任何一列等于纯 ICMP ping**
     - 分段数据依赖采集器的 `Timing-Allow-Origin` 头（跨源时浏览器会清零分段字段），未部署时页面只给「总耗时」+ 橙色提示条
-    - 两层防假值：只在「起点>0 且终点>起点」时做差；且校验「各段之和 ≤ 该样本总耗时」，不满足则整组分段丢弃（否则会出现「DNS 613ms > 总耗时 505ms」这种浏览器清零字段造成的假值）
+    - 两层防假值：只在「起点>0 且终点>起点」时做差；且校验「各段之和 ≤ 该样本总耗时」（实现为 **5% 容差**：`sum > total * 1.05` 才丢弃），不满足则整组分段丢弃（否则会出现「DNS 613ms > 总耗时 505ms」这种浏览器清零字段造成的假值）
     - 另有 `GET /health/targets`（探测目标清单 JSON，页面自身用它取地址）。**没有服务器侧时延**——backen 不主动探测
-- `GET /api/metrics/qos` 返回**网络 QoS 六维评分**（时延/抖动/丢包/可用性/带宽余量/抗扰动），每个维度带 `measured` 标志区分实测值与占位值。抖动无对应指标，用链路时延标准差代理（**注意时延本身是 netem 的配置值**，见上表）；带宽余量的额定值优先取 `qos_link_capacity_bits`（OVS link_speed 实测），拿不到才退回 `Settings.network_rated_mbps`；丢包率是控制器差分算出的**实测值**，`detail` 里同时给出 netem 的配置值作对照
+- `GET /api/metrics/qos` 返回**网络 QoS 六维评分**，维度 `key` 依次为 `latency`(时延)/`jitter`(抖动)/`loss`(丢包率)/`availability`(可用性)/`bandwidth`(带宽余量)/`robustness`(抗扰动)，每个维度带 `measured` 布尔标志区分实测值与占位值。抖动无对应指标，用链路时延标准差代理（**注意时延本身是 netem 的配置值**，见上表）；带宽余量的额定值优先取 `qos_link_capacity_bits`（OVS link_speed 实测），拿不到才退回 `Settings.network_rated_mbps`；丢包率是控制器差分算出的**实测值**，`detail` 里同时给出 netem 的配置值作对照
 - **抗扰动维度（`key=robustness`）是「代理指标」**，不是真正的攻击检测：用 collector 上报的 TCP 异常计数器速率算分——`node_snmp_Tcp_AttemptFails`（连接失败）/ `node_snmp_Tcp_{Active,Passive}Opens`（新建连接）得失败率，`node_netstat_TcpExt_ListenDrops`（监听队列溢出=洪泛直证），`node_netstat_IpExt_InNoRoutes`（无路由报文）。三项按 0.6/0.25/0.15 加权，失败率缺失则整个维度不给分。`node_netstat_TcpExt_TCPSynRetrans` 只在 detail 里作旁证、不计分（它是链路丢包表征，已由「丢包率」维度覆盖）。原「安全性」维度无直接指标，已于 2026-10 改名为「抗扰动」以免被误读为安全态势
 - PromQL 集中在 `app/prometheus/queries.py`：Dashboard 卡片常量（`Q_*`）+ 资源管控的模板函数（`q_cluster_*` / `q_node_*`，按 `cluster` 或 `instance` 参数化）+ GPU 段（`DCGM_FI_DEV_*`，含 FLOPs 推算 `q_*_flops_peak`）+ `load_cluster_locations()` 加载 `config/cluster_locations.yaml`
 - `PrometheusClient` (`app/prometheus/client.py`) 异步封装 `/api/v1/{query,query_range,targets,labels}`；**所有异常路径返回安全空值**（让调用端走空状态展示而非抛错）
-- 生命周期：`main.py` 的 `lifespan` 启动时构造 `PrometheusClient` 与 `cluster_meta`，关闭时 `aclose()`
+- 生命周期：`main.py` 的 `lifespan` 启动时构造 `PrometheusClient` 与 `cluster_meta`，关闭时 `await app.state.prom.close()`（注意是 `PrometheusClient.close()`，不是 `aclose()`——`aclose()` 是它内层 `httpx.AsyncClient` 的方法）
 - **集群元数据只有「省份」没有「大区」**：`config/cluster_locations.yaml` 里已移除 `region` 字段（华中/东北那套），界面统一用 `province`（与 `china.json` 的 `properties.name` 对齐，供地图下钻）。大屏「算力资源分布」环形图按**省份**聚合，「算力中心负载 TOP6」显示 `名称（省份）`，集群列表/主机详情只有「省份」一列。改聚合口径时注意别把 `region` 写回去
+- **集群清单有两处来源，加集群必须同时改**：`prometheus/prometheus.yml` 注入 `cluster` 标签，`config/cluster_locations.yaml` 提供名称/省份/经纬度。当前两边已对齐为 6 个：`changsha`(长沙)、`keda`(科大)、`shenyang`(沈阳)、`zhuzhou`(株洲)、`guidian`(桂电)、`orangePI`(香橙派)。**backen 的集群列表以元数据为准**（`api.py` 里 `cids = list(cluster_meta.keys())`），不是以 Prometheus 实际的 `cluster` 标签为准——所以只改 `prometheus.yml` 而不加 yaml，该集群**在界面上完全看不到**（地图散点、资源管控集群列表都会漏）；反过来只加 yaml 则没有节点数据
 - 配置：`app/config.py` 的 frozen dataclass `Settings`，`from_env()` 读取环境变量
+- **前端资源的真实位置在 `backen/app/` 下，不是 `backen/` 下**：`app/templates/`（base/dashboard/health/shell/clusters/cluster_detail/host_detail/resource_base）与 `app/static/`（css/js/data/china.json）。`main.py` 用 `BASE_DIR = Path(__file__).resolve().parent`（即 `app/`）挂载 Jinja2 与 `/static`，`PROJECT_DIR = BASE_DIR.parent`（即 `backen/`）只用于定位 `config/cluster_locations.yaml`。**`backen/templates/` 是空目录残留**、`backen/static/` 根本不存在
+- **`backen/README.md` 有三处过时，别照着它写**：目录树仍写 `backen/templates/`+`backen/static/`（实际在 `app/` 下）；API 表只列 9 个 `/api/metrics` 端点、**漏了 `/qos`**（实际 10 个）；环境变量表只列 4 个、**漏了 `NETWORK_RATED_MBPS` 与 4 个 `SHELL_*_URL`**（实际 9 个）。以本文档为准
 - `cache_response()` **只设 `Cache-Control` 响应头**（`cards_cache_s=4` / `charts_cache_s=28`），**不是服务端缓存**——没有内存存储、没有 TTL、没有 single-flight。每次轮询都真实打到 Prometheus，别把它当性能优化手段
 - 前端是原生 JS + ECharts（CDN），**无构建步骤**；SSR 首屏填充初始快照后靠轮询 5s / 30s
 
@@ -177,21 +188,35 @@ python3 deploy-tool/deploy.py deploy --target D1 --dry-run
 
 - `cmnet.py` 是 CMNetTopo（继承 `mininet.topo.Topo`）+ `run_cmnet()` 启动脚本，**不是 Python 包**
 - 拓扑 4 级：L1 超级核心 (3 节点全互联) → L2 大区中心 (5 节点 pentagon 环) → L3 省网核心 (5/10/23/31 省按 `--scale`) → L4 城域接入 (树形，depth × width 由 `--prov-depth`/`--prov-width` 控制)
-- DPID 统一 16 hex（`00000000{L:02x}{idx:06x}`），由 `_dpid(level, idx)` 工具函数生成；idx 编码见该函数 docstring
+- DPID 统一 16 hex（`00000000{L:02x}{idx:06x}`），由 `_dpid(level, idx)` 工具函数生成；idx 编码见该函数 docstring（L1/L2/L3 为 `(super_idx|region_idx|prov_idx << 16) | 1`，L4 为 `(prov_idx << 16) | (depth << 8) | pos`）。**注意 `cmnet.py` 模块顶部 docstring 里写的 `00000000{L:02x}{idx:02x}0001` 是过时的**（那是控制器侧 `netSim.py` 的格式，且少一位），以 `_dpid()` 实现为准
 - 历史上为适配 Mininet 2.3+/3.x 修过 4 类致命问题（`pairs` 用错 region code、`addSwitch()` 返回值类型、Metro 层 DPID 只 14 hex、`province_to_parent` 缺 'bj'/'sh'）。详见 `netSim/README.md` 的「2026-10 重构修复记录」——改拓扑构造逻辑前先读，避免重新踩坑
+- **`setup_host_routes()` 在 `net.start()` 之后自动执行，给每台主机补跨网段路由**——主机分属不同 /24（`ts1~3`=`10.0.1.0/24`、`hp1~N`=`10.0.2.0/24`、`hm{省}{序号}`=`10.1.{省号}.0/24`）但**共用同一二层广播域**。Mininet 不会自动配跨网段路由，默认只有一条 `scope link` 直连路由，于是 `pingall` 表现为「同网段通、跨网段全 X」——**这是路由表问题，不是链路/二层问题**，别去查链路。该函数用 `ip route replace <网段> dev <本机接口>`（link scope，无 next-hop，邻居解析在该接口完成）补齐，不需要引入网关/路由器节点（会污染拓扑、DPID 与 QoS 的主机采集）。`--no-host-routes` 可跳过
 
 ## deploy-tool/ 架构要点
 
-- `deploy.py`（约 1900 行）**只依赖 Python 标准库 + 系统 `ssh` 客户端**，不用 `rsync`/`scp`/pip 包
-- 九个子命令：`list`（看服务器）、`group`（查看/修改分组）、`check`（只读预检：SSH 登录、目标目录可写、远端 `tar`/`/usr/bin/python3`）、`deploy`（打包并上传）、`start`/`stop`/`restart`/`status`（远端后台任务管理）。服务器清单、任务定义与全局默认在 `servers.json`
-- **远端后台任务**：`start` 用 `nohup setsid` 在远端拉起常驻进程（如 `collector/metrics_exporter.py`），PID 写 `/opt/CPQS/.run/<任务>.pid`，日志写 `/opt/CPQS/logs/<任务>.log`（两个目录已在 `.deployignore` 里排除，不会外发）。**所有服务器的 Python 任务一律用绝对路径 `/usr/bin/python3`**（非交互 SSH 的 PATH 可能命中 conda/pyenv；`check` 会探测该解释器并告警）。`stop` 停止前比对 `/proc/<pid>/cmdline` 防 PID 复用误杀；进程秒退会被检出并回报日志尾部。任务定义在 `servers.json` 的 `tasks` 段（内置默认 `collector`），支持每台服务器私有化覆盖（`enabled:false` 可关停）。`deploy --restart-tasks` 可在部署后自动重启任务
-- **`--target` 填的是 `servers.json` 里的 `name`**，当前为 `X1`–`X5`（xfusion 组）、`L1`–`L4`（hello 组）、`D1`（lab 组 `192.168.10.31`）。以 `deploy.py list` 的输出为准
-- **分组在 `servers.json` 顶层 `group` 段**（`{"g1": ["X1","X2"]}`），**不在 `servers[]` 里写 `group` 字段**；一台服务器可属于多个分组，`--group` 多选取并集。用 `deploy.py group list/add/remove/set/delete` 维护，写回是「临时文件 + 正式解析器校验 + `os.replace`」的原子操作。旧版 `servers[].group` 仍兼容读取（告警提示迁移），任一次 group 写操作会把它折叠进顶层 `group` 并删掉旧字段
+- `deploy.py`（约 2900 行）**只依赖 Python 标准库 + 系统 `ssh` 客户端**，不用 `rsync`/`scp`/pip 包
+- **八个子命令**：`list`（看服务器）、`group`（查看/修改分组）、`check`（只读预检：SSH 登录、目标目录可写、远端 `tar`/`/usr/bin/python3`）、`deploy`（打包并上传）、`start`/`stop`/`restart`/`status`（远端后台任务管理）。`group` 另有 5 个子命令 `list`/`add`/`remove`/`set`/`delete`。服务器清单、任务定义与全局默认在 `servers.json`
+- **远端后台任务**：`start` 用 `nohup setsid` 在远端拉起常驻进程（如 `collector/metrics_exporter.py`），PID 写 `/opt/CPQS/.run/<任务>.pid`，日志写 `/opt/CPQS/logs/<任务>.log`（两个目录已在 `.deployignore` 里排除，不会外发）。任务命令里的 Python 解释器**约定**用绝对路径 `/usr/bin/python3`（非交互 SSH 的 PATH 可能命中 conda/pyenv）——但这是**约定不是强制**，代码不会校验或改写命令；`check` 只会探测远端有没有这个解释器并告警。`stop` 停止前比对 `/proc/<pid>/cmdline` 防 PID 复用误杀；进程秒退会被检出并回报日志尾部。任务定义在 `servers.json` 的 `tasks` 段（内置默认 `collector`），支持每台服务器私有化覆盖（`enabled:false` 可关停）。`deploy --restart-tasks` 可在部署后自动重启任务
+- **`--target` 填的是 `servers.json` 里的 `name`**。当前清单为 **17 台**（以 `deploy.py list` 的输出为准，不要凭记忆写名字）：
+
+  | 服务器 | 登录用户 | 主机 | SSH 端口 | 分组 |
+  |--------|----------|------|----------|------|
+  | `X1` / `X5` | xfusion | 134.175.151.196 | 1011 / 1015 | `kd` |
+  | `X2` / `X3` | xfusion | 134.175.151.196 | 1012 / 1013 | `zz` |
+  | `gd` | guet | 182.91.14.5 | 5282 | — |
+  | `L2` / `L3` | hello | 101.34.209.104 | 1022 / 1023 | `sy` |
+  | `sy1`–`sy4` | u | 101.34.209.104 | 20021–20024 | `sy`,`sy1` |
+  | `bpi1` / `bpi2` | HwHiAiUser | 62.234.30.254 | 1051 / 1052 | `bpi` |
+  | `cs1`–`cs4` | chenyuansheng | 36.137.29.152 | 6000–6003 | `cs` |
+
+  分组共 6 个：`kd`、`zz`、`sy`、`sy1`、`bpi`、`cs`。**注意服务器名与分组名是两套命名体系**（`X*`/`L*` 是机器名，`kd`/`zz`/`sy`/`bpi`/`cs` 是分组名），别混用。服务器可以属于多个分组（`sy1`–`sy4` 同属 `sy` 和 `sy1`）
+- **分组在 `servers.json` 顶层 `group` 段**（`{"kd": ["X1","X5"], ...}`），**不在 `servers[]` 里写 `group` 字段**；一台服务器可属于多个分组，`--group` 多选取并集。用 `deploy.py group list/add/remove/set/delete` 维护，写回是「临时文件 + 正式解析器校验 + `os.replace`」的原子操作。旧版 `servers[].group` 仍兼容读取（告警提示迁移），任一次 group 写操作会把它折叠进顶层 `group` 并删掉旧字段
 - 流水线：本地遍历源目录（应用排除规则）→ 生成 `tar.gz`（文件权限优先从 git 索引读取）→ 经 `ssh` 把归档从 stdin 传给远端 → 远端 `tar -xzf - -C /opt/CPQS` → 以 stdout 中的 `CPQS_DEPLOY_OK` 标记判定成功
 - **默认覆盖式部署**：同名文件被替换，但远端已有、本次归档中没有的文件**不会删除**（保护日志、`.env`、虚拟环境）。需要完全一致时由人工备份后清理
-- 排除规则来源顺序：内置（`.git`/`.svn`/`.hg` + 部署工具自身）→ `deploy-tool/.deployignore` → 根目录 `.deployignore` → `--exclude` → `servers.json` 的 `exclude`。语法不支持 `!` 取反（遇到直接报错而非静默失效）
+- 排除规则来源顺序：内置（`.git`/`.svn`/`.hg` + 部署工具自身）→ `deploy-tool/.deployignore` → 根目录 `.deployignore` → `--exclude`。**注意 `servers.json` 里的 `exclude` 段是死配置**——它会被解析进 `Config.exclude` 但**没有任何消费方**，写了不生效（本仓库当前是空数组，故无影响；别指望改它能排除文件）。语法不支持 `!` 取反（遇到直接报错而非静默失效）
 - 私钥默认 `~/.ssh/id_rsa`，`BatchMode=yes` 不弹密码；带 passphrase 的私钥需先 `ssh-add`。主机密钥默认 `accept-new`
-- 多台部署需交互输入 `yes`，非交互环境加 `--yes`；默认 4 并发
+- 多台部署需交互输入 `yes`，非交互环境加 `--yes`；并发数代码默认 4，但 `servers.json` 的 `jobs` 设为 **5**，本仓库实际按 5 并发
+- **`deploy-tool/README.md` 的服务器表与 `--target D1` 等示例同样过时**（与本文档修订前的状态一致），示例命令请以 `deploy.py list` 的实时输出为准
 - README 里提到的 `deploy-tool/tests/test_deploy.py` **在本仓库中不存在**，离线单测命令暂时跑不通
 
 ## 验证
@@ -232,7 +257,7 @@ python3 deploy-tool/deploy.py status --all   # 只读：查远端后台任务状
 | `deploy-tool/` | 3.9+ | 仅标准库 |
 | `QoSController/` | **3.8 only** | RYU / eventlet 在 3.10 装不起来（`collections.MutableMapping` 已移除）；不支持 `float | None` 语法（用 `Optional[float]`） |
 
-**改控制器代码必须用 Python 3.8 验证**：`/usr/bin/python3.8 /usr/local/bin/ryu-manager`
+**改控制器代码必须用 Python 3.8 验证**：`/usr/bin/python3.8 /usr/local/bin/ryu-manager`（本机 `ryu-manager` 的 shebang 就是 `#!/usr/bin/python3.8`；系统默认 `python3` 是 3.10）。「不能用 `X | None`」这条对**没有** `from __future__ import annotations` 的文件成立——`QoSController/algo/predict.py` 与 `algo/routing.py` 带了该 import，注解不求值，因此可以在那里写 PEP604 语法；其余控制器文件目前一律用 `Optional[float]`，新代码照此办理
 
 ## 环境变量（backen）
 
@@ -260,7 +285,7 @@ backen 不做反向代理，**浏览器必须能直连上述地址**，否则 if
 5. 部署并重启：`python3 deploy-tool/deploy.py deploy --all --restart-tasks`
 
 ### 修改 Dashboard
-1. 前端无构建步骤，直接改 `backen/templates/*.html` 和 `backen/static/js/*.js`
+1. 前端无构建步骤，直接改 `backen/app/templates/*.html` 和 `backen/app/static/js/*.js`
 2. PromQL 集中在 `backen/app/prometheus/queries.py`
 3. 本地验证：`cd backen && uvicorn app.main:app --reload`
 4. **PromQL 聚合函数必须小写**（`sum()` 不是 `SUM()`），否则静默失败显示 "—"
