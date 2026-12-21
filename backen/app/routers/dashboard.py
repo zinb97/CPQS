@@ -68,7 +68,7 @@ async def dashboard(request: Request) -> HTMLResponse:
         "dashboard.html",
         {
             **base_context(request),
-            "title": "算力网络服务质量控制原型系统",
+            "title": "算力网络服务质量控制系统",
             "prom_ok": prom_ok,
             "prometheus_url": settings.prometheus_url,
             "cards_refresh_s": settings.cards_refresh_s,

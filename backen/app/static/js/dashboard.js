@@ -219,6 +219,10 @@ const HUB_FLOPS_THRESHOLD = 1e12;
   let chinaGeoJson = null;
   let allClusters = [];
   let currentMap = 'china';
+  // 当前省份视图的经纬度包围盒。用于把**越出省界**的集群坐标钳回省内，
+  // 否则坐标一旦填到邻省（如香橙派曾填成 [114.2, 29.1]，落在湖北境内），
+  // 该点在省份下钻地图上会被投影到省外、**静默消失**——看不到任何提示。
+  let provinceBBox = null;
 
   function visibleClusters() {
     if (currentMap === 'china') return allClusters;
@@ -261,11 +265,27 @@ const HUB_FLOPS_THRESHOLD = 1e12;
         if (lat < minLat) minLat = lat;
         if (lat > maxLat) maxLat = lat;
       });
-      geoCenter = [sumLng / visible.length, sumLat / visible.length];
-      // 经验公式：maxSpan=1° → zoom 5；0.5° → 6；2° → 4
-      // 单点时 span 退化为 0.1° → zoom ≈ 8.32 → 截到 8
-      const maxSpan = Math.max(maxLng - minLng, maxLat - minLat, 0.1);
-      geoZoom = Math.max(3, Math.min(8, 5 + Math.log2(1 / maxSpan)));
+      // 中心用**点集包围盒的中心**（不是质心）：质心会被个别偏移的坐标拉偏，
+      // 导致点集整体偏离画面中心，部分点被推到可视范围外。
+      geoCenter = [(minLng + maxLng) / 2, (minLat + maxLat) / 2];
+      // zoom 必须基于**省图自身尺寸**算，不能用与省图无关的经验公式：
+      // geo 的 zoom 是相对该 geo 的 bbox 等比缩放的，zoom=1 时整幅省图正好
+      // 填满容器。要让点集（跨度 ptSpan）全部可见且留余量，需
+      //   zoom ≈ (省图跨度 / 点集跨度) × 余量系数
+      // 早先的 `5 + log2(1/maxSpan)` 与省图尺寸无关：点集跨度大一点
+      // （如香橙派把跨度从 0.4° 撑到 0.8°）zoom 反而变小，省界大部分出画，
+      // 边缘的点（香橙派）就被推出了可视范围、在下钻图上完全看不到。
+      const ptSpan = Math.max(maxLng - minLng, maxLat - minLat, 0.05);
+      if (provinceBBox) {
+        const provSpan = Math.max(
+          provinceBBox[2] - provinceBBox[0],
+          provinceBBox[3] - provinceBBox[1],
+        );
+        geoZoom = Math.max(1, Math.min(12, (provSpan / ptSpan) * 0.6));
+      } else {
+        // 兜底：拿不到省界时退回旧的经验公式
+        geoZoom = Math.max(3, Math.min(8, 5 + Math.log2(1 / ptSpan)));
+      }
     } else {
       geoCenter = undefined;
       geoZoom = 4.5;
@@ -275,7 +295,7 @@ const HUB_FLOPS_THRESHOLD = 1e12;
     const links = [];
     for (let i = 0; i < hubs.length; i++) {
       for (let j = i + 1; j < hubs.length; j++) {
-        links.push({ coords: [hubs[i].location, hubs[j].location] });
+        links.push({ coords: [clampToProvince(hubs[i].location), clampToProvince(hubs[j].location)] });
       }
     }
     // hub → 最近的 edge
@@ -283,7 +303,9 @@ const HUB_FLOPS_THRESHOLD = 1e12;
       const nearest = hubs
         .map((h) => ({ h, d: (h.location[0] - e.location[0]) ** 2 + (h.location[1] - e.location[1]) ** 2 }))
         .sort((a, b) => a.d - b.d)[0];
-      if (nearest) links.push({ coords: [nearest.h.location, e.location] });
+      if (nearest) links.push({
+        coords: [clampToProvince(nearest.h.location), clampToProvince(e.location)],
+      });
     });
 
     return {
@@ -367,7 +389,7 @@ const HUB_FLOPS_THRESHOLD = 1e12;
             .filter((c) => Array.isArray(c.location) && c.location.length === 2)
             .map((c) => ({
               name: c.name,
-              value: c.location,
+              value: clampToProvince(c.location),
               online_nodes: c.online_nodes,
               status: c.status,
             })),
@@ -397,13 +419,41 @@ const HUB_FLOPS_THRESHOLD = 1e12;
             .filter((c) => Array.isArray(c.location) && c.location.length === 2)
             .map((c) => ({
               name: c.name,
-              value: c.location,
+              value: clampToProvince(c.location),
               online_nodes: c.online_nodes,
               status: c.status,
             })),
         },
       ],
     };
+  }
+
+  // 取 GeoJSON feature 的经纬度包围盒 [minLng, minLat, maxLng, maxLat]
+  function featureBBox(feature) {
+    const g = (feature || {}).geometry || {};
+    const polys = g.type === 'MultiPolygon' ? g.coordinates
+      : (g.type === 'Polygon' ? [g.coordinates] : []);
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const poly of polys) {
+      for (const ring of poly) {
+        for (const p of ring) {
+          if (p[0] < minX) minX = p[0];
+          if (p[0] > maxX) maxX = p[0];
+          if (p[1] < minY) minY = p[1];
+          if (p[1] > maxY) maxY = p[1];
+        }
+      }
+    }
+    return Number.isFinite(minX) ? [minX, minY, maxX, maxY] : null;
+  }
+
+  // 省份视图下把坐标钳到该省的包围盒内；全国视图原样返回。
+  function clampToProvince(pt) {
+    if (currentMap === 'china' || !provinceBBox || !Array.isArray(pt)) return pt;
+    const [minLng, minLat, maxLng, maxLat] = provinceBBox;
+    const lng = Math.min(Math.max(pt[0], minLng), maxLng);
+    const lat = Math.min(Math.max(pt[1], minLat), maxLat);
+    return (lng === pt[0] && lat === pt[1]) ? pt : [lng, lat];
   }
 
   function drillDownToProvince(provinceName) {
@@ -417,6 +467,8 @@ const HUB_FLOPS_THRESHOLD = 1e12;
       features: [feature],
     });
     currentMap = provinceName;
+    // 记录省界包围盒，供 clampToProvince 把越界坐标钳回省内
+    provinceBBox = featureBBox(feature);
     const backBtn = $('#mapBack');
     if (backBtn) backBtn.hidden = false;
     mapChart.setOption(buildMapOption());
@@ -424,6 +476,7 @@ const HUB_FLOPS_THRESHOLD = 1e12;
 
   function drillUpToChina() {
     currentMap = 'china';
+    provinceBBox = null;
     const backBtn = $('#mapBack');
     if (backBtn) backBtn.hidden = true;
     mapChart.setOption(buildMapOption());

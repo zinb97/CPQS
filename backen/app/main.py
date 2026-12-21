@@ -45,7 +45,7 @@ def create_app() -> FastAPI:
     templates = Jinja2Templates(directory=BASE_DIR / "templates")
 
     app = FastAPI(
-        title="算力网络 QoS 控制原型",
+        title="算力网络服务质量控制系统",
         lifespan=lifespan,
         docs_url=None,
         redoc_url=None,

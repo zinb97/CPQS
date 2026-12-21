@@ -18,6 +18,7 @@ from app.prometheus.client import PrometheusClient
 from app.prometheus.queries import (
     FLOPS_PRECISIONS,
     NPU_PRECISIONS,
+    Q_NODE_SYSTEM_TYPE,
     Q_BANDWIDTH_RX_RANGE,
     Q_BANDWIDTH_TX_RANGE,
     Q_CPU_CORES,
@@ -90,6 +91,7 @@ from app.prometheus.queries import (
     q_node_npu_count,
     q_node_npu_flops_peak,
     q_node_npu_info,
+    q_node_system_type,
     q_node_procs_running,
 )
 from app.prometheus.targets import list_node_targets, node_hostnames
@@ -135,6 +137,17 @@ def _sum_flops(maps: list[dict[str, float]]) -> dict[str, float]:
         for precision, value in m.items():
             out[precision] = out.get(precision, 0.0) + value
     return out
+
+
+def _type_label(result: list[dict[str, Any]]) -> str:
+    """从 `node_system_type` 的查询结果取 type 标签。
+
+    取值：virtual（虚拟机）/ board（开发板）/ physical（物理机）。
+    采集器未升级（无该指标）时返回空串，调用端按「未知」展示。
+    """
+    if not isinstance(result, list) or not result:
+        return ""
+    return str((result[0].get("metric") or {}).get("type") or "")
 
 
 def _scalar(result: list[dict[str, Any]]) -> float | None:
@@ -965,7 +978,7 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
     for n in cluster_nodes:
         inst = n["instance"]
         if not inst:
-            node_query_jobs.append(asyncio.gather(*(asyncio.sleep(0) for _ in range(13)), return_exceptions=True))
+            node_query_jobs.append(asyncio.gather(*(asyncio.sleep(0) for _ in range(14)), return_exceptions=True))
             continue
         node_query_jobs.append(asyncio.gather(
             _safe_query(request, q_node_cpu_usage(inst)),
@@ -982,6 +995,8 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
             _safe_query(request, q_node_npu_count(inst)),
             _safe_query(request, f'node_npu_aicore_utilization_percent{{instance="{inst}"}}'),
             _safe_query(request, f'node_npu_temperature_celsius{{instance="{inst}"}}'),
+            # 主机类型（虚拟机 / 开发板 / 物理机）
+            _safe_query(request, q_node_system_type(inst)),
             return_exceptions=True,
         ))
     per_node_results = await asyncio.gather(*node_query_jobs, return_exceptions=True)
@@ -1023,6 +1038,7 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
         npu_count = _first_scalar(nr, 10)
         npu_util = _first_scalar(nr, 11)
         npu_temp = _first_scalar(nr, 12)
+        node_type = _type_label(nr[13]) if len(nr) > 13 else ""
         mem_usage = (
             (mem_total - mem_avail) / mem_total if (mem_total and mem_avail is not None and mem_total > 0) else None
         )
@@ -1051,6 +1067,8 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
                 "temp_c": _round(npu_temp, 1),
                 "flops_peak": (per_node_npu_flops.get(n["instance"]) or {}),
             },
+            # 主机类型：virtual（虚拟机）/ board（开发板）/ physical（物理机）
+            "system_type": node_type,
         })
         nodes_out.append(n_out)
 
@@ -1244,7 +1262,7 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
     (
         cpu, cpu_cores, cpu_info, load1, mem_total, mem_avail, max_temp, procs,
         boot_time, disk_io, disk_size, net_rx, net_tx,
-        uname_info, os_info, dmi_info, board_info,
+        uname_info, os_info, dmi_info, board_info, system_type,
         gpu_count, gpu_util, gpu_temp, gpu_mem_used, gpu_models, host_flops,
         npu_info, npu_count, npu_health, npu_aicore, npu_aicpu, npu_ctrlcpu,
         npu_mem_bw, npu_mem_cap, npu_mem_used, npu_mem_util,
@@ -1269,6 +1287,8 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         _safe_query(request, f'node_dmi_info{{instance="{instance}"}}'),
         # ARM 平台的板卡/SoC 标识（x86 没有设备树 → 返回空，不发射该指标）
         _safe_query(request, f'node_board_info{{instance="{instance}"}}'),
+        # 主机类型（虚拟机 / 开发板 / 物理机），由 collector 判定
+        _safe_query(request, q_node_system_type(instance)),
         _safe_query(request, q_node_gpu_count(instance)),
         _safe_query(request, q_node_gpu_util(instance)),
         _safe_query(request, q_node_gpu_temp(instance)),
@@ -1420,6 +1440,8 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         "dmi": _info(dmi_info),
         # ARM 平台的板卡信息（model/soc/compatible）；x86 上为空 dict
         "board": _info(board_info),
+        # 主机类型：virtual（虚拟机）/ board（开发板）/ physical（物理机）
+        "system_type": _type_label(system_type),
 
         # 算力：原始 FLOPS/s，按精度分键（fp32/fp64/fp16）。fp16 仅 GPU 有。
         "flops_peak": _sum_flops([hf["cpu"], hf["gpu"]]),

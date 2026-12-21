@@ -180,6 +180,14 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 - ARM 频率只能按型号查表（见 `device_specs.py`），`cpu_mhz_source` 标签标明来源（`cpuinfo` / `spec_table`）
 - **昇腾 NPU 算力与 CPU/GPU 算力不可相加**：`node_npu_flops_peak{precision="int8"}` 是 **TOPS**（定点运算次数/s），不是 FLOPS。int8 值来自 `npu-smi info -t nve-level`（设备自己上报，如 `8T_1.0GHz`），fp16 由其 2:1 换算而来
 
+**主机类型（虚拟机 / 开发板 / 物理机）**
+
+- `node_system_type{type="virtual"|"board"|"physical"}` 由 **collector 判定**（值恒为 1，类型在 `type` 标签里）。判定信号按优先级：① 设备树 model 存在 → **开发板**；② DMI `product_name`/`bios_vendor` 含虚拟化厂商关键词**或** CPU flags 含 `hypervisor` → **虚拟机**；③ 其余 → **物理机**
+- **`hypervisor` flag 是最通用的虚拟化信号**，且不受 DMI 权限影响（`system_vendor` 多为 0400 root-only，非 root 读不到）
+- 实测样本：QEMU → `Standard PC (i440FX + PIIX, 1996)` + `SeaBIOS`；VMware → `VMware Virtual Platform`；物理机 → `2288H V6`/`NF5280M6`/`2288H V5`；开发板 → 无 DMI、有设备树
+- 本环境 17 个节点分布：**物理机 10、虚拟机 5（QEMU 4 + VMware 1）、开发板 2**
+- 展示：主机详情页标题下有类型徽章 + 「系统硬件」面板的「节点类型」行；集群详情页节点表有「类型」列。样式是 `.node-type` / `.node-type--virtual|board|physical`（`static/css/components.css`，亮色主题配色）
+
 数据源列表（/etc/os-release, /sys/class/dmi/id/*, /proc/stat, /proc/loadavg, /proc/meminfo, /proc/net/{snmp,dev,sockstat,netstat}, /proc/diskstats, /proc/mounts, /sys/class/thermal/thermal_zone*）和过滤规则（跳过 `loop*`, `lo`, `br*`, `docker*`, `veth*`, `b.*`，磁盘按 top-level 规则过滤）详见 `host_collector.py` 的 `_collect_all()` 与各 `_read_*` 方法。
 
 ## backen/ 架构要点
@@ -202,6 +210,11 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 - `PrometheusClient` (`app/prometheus/client.py`) 异步封装 `/api/v1/{query,query_range,targets,labels}`；**所有异常路径返回安全空值**（让调用端走空状态展示而非抛错）
 - 生命周期：`main.py` 的 `lifespan` 启动时构造 `PrometheusClient` 与 `cluster_meta`，关闭时 `await app.state.prom.close()`（注意是 `PrometheusClient.close()`，不是 `aclose()`——`aclose()` 是它内层 `httpx.AsyncClient` 的方法）
 - **集群元数据只有「省份」没有「大区」**：`config/cluster_locations.yaml` 里已移除 `region` 字段（华中/东北那套），界面统一用 `province`（与 `china.json` 的 `properties.name` 对齐，供地图下钻）。大屏「算力资源分布」环形图按**省份**聚合，「算力中心负载 TOP6」显示 `名称（省份）`，集群列表/主机详情只有「省份」一列。改聚合口径时注意别把 `region` 写回去
+- **`cluster_locations.yaml` 里香橙派（orangePI）用的是示意坐标** `[113.6, 29.0]`，**不是真实部署位置**（实际位置未知）。原值 `[113.3, 28.1]` 与科大（keda）完全重合，地图上两点叠在一起、香橙派被科大的脉冲大点完全遮住。现放到科大的**东北方向**（+0.3° 经度 +0.9° 纬度，地图上约 12px），既能分开、又仍在科大附近。**这张地图横向比例极小**（0.1° 经度不足 1px），要拉开距离主要得靠纬度。拿到真实位置后直接改 yaml 即可
+- **集群坐标必须落在所属省份的界内**，否则省份下钻时该点被投影到省外、在省地图上**静默消失**（没有任何提示）。曾用 `[114.2, 29.1]`（已落在湖北境内）导致下钻湖南看不到香橙派。yaml 里已加注释警告
+- **省份下钻的缩放/居中算法**（`dashboard.js` 的 `buildMapOption()`）：`geoCenter` 用**点集包围盒中心**（不是质心——质心会被个别偏移坐标拉偏，导致点集偏离画面中心）；`geoZoom` 按 **`省图跨度 / 点集跨度 × 0.6`** 计算（`geo` 的 zoom 是相对该 geo 的 bbox 等比缩放，zoom=1 时整幅省图填满容器）。**不能用与省图尺寸无关的经验公式**（早先的 `5 + log2(1/maxSpan)` 会让点集跨度变大时 zoom 变小、省界出画，边缘点被推出可视范围）
+- **下钻时的坐标兜底**：`clampToProvince()` 把越出省界的坐标钳回该省 bbox（`provinceBBox` 在下钻时由 `featureBBox()` 从 china.json 算出）。这样即使坐标填错到邻省，点仍会显示在省界边缘而不是凭空消失
+- **科大（keda `[113.3,28.1]`）与株洲（zhuzhou `[113.1,27.8]`）坐标也很近**（地图上相距仅 2–3px），两个点与标签仍叠在一起；需要同样偏移才能分开
 - **集群清单有两处来源，加集群必须同时改**：`prometheus/prometheus.yml` 注入 `cluster` 标签，`config/cluster_locations.yaml` 提供名称/省份/经纬度。当前两边已对齐为 6 个：`changsha`(长沙)、`keda`(科大)、`shenyang`(沈阳)、`zhuzhou`(株洲)、`guidian`(桂电)、`orangePI`(香橙派)。**backen 的集群列表以元数据为准**（`api.py` 里 `cids = list(cluster_meta.keys())`），不是以 Prometheus 实际的 `cluster` 标签为准——所以只改 `prometheus.yml` 而不加 yaml，该集群**在界面上完全看不到**（地图散点、资源管控集群列表都会漏）；反过来只加 yaml 则没有节点数据
 - 配置：`app/config.py` 的 frozen dataclass `Settings`，`from_env()` 读取环境变量
 - **前端资源的真实位置在 `backen/app/` 下，不是 `backen/` 下**：`app/templates/`（base/dashboard/health/shell/clusters/cluster_detail/host_detail/resource_base）与 `app/static/`（css/js/data/china.json）。`main.py` 用 `BASE_DIR = Path(__file__).resolve().parent`（即 `app/`）挂载 Jinja2 与 `/static`，`PROJECT_DIR = BASE_DIR.parent`（即 `backen/`）只用于定位 `config/cluster_locations.yaml`。**`backen/templates/` 是空目录残留**、`backen/static/` 根本不存在
@@ -210,6 +223,8 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 - 前端是原生 JS + ECharts，**无构建步骤**；SSR 首屏填充初始快照后靠轮询 5s / 30s
 - **ECharts 必须用本地 vendor 副本，不要改回 CDN**：`app/static/vendor/echarts.min.js`（5.5.0，Apache-2.0，来自 npm `echarts@5.5.0` 的 `dist/echarts.min.js`）。模板引用 `/static/vendor/echarts.min.js`。**本环境无外网出口**——`cdn.jsdelivr.net` / `unpkg.com` DNS 与连接均超时（`registry.npmmirror.com` 反而可达），而 `<script src="https://...">` 是**解析阻塞**的：CDN 不通时浏览器要等连接超时才执行 `dashboard.js`，整页看起来就是"加载不出数据"。Google Fonts 同理已从 `base.html` 移除（`variables.css` 的字体栈已有 `PingFang SC`/`Microsoft YaHei`/monospace 回退）。需要其它 ECharts 版本时用 `npm pack echarts@<ver>`（npmmirror 源）解出 `dist/echarts.min.js` 覆盖，并确认 `echarts.graphic.LinearGradient` 等 API 仍在
 - **集群数据与 ECharts 解耦**：`dashboard.js` 的 `refreshMapData()` 独立轮询 `/api/metrics/map`，**不能**塞回 `initMap()`——后者开头有 `typeof echarts === 'undefined'` 早退，一旦 ECharts 加载失败，里面的 fetch 不执行，「算力中心负载 TOP6」列表和「节点状态」药丸（两者本来不需要 ECharts）会跟着一起空白
+- **系统 Logo（方案 A「算核」）已接入，文件在 `app/static/logo/`**：`logo-light.svg`（亮底，顶栏用）/ `favicon.svg`（页签图标，深色几何 + 深色圆角底）。**大屏（态势总览）不显示 Logo**——`base.html` 的顶栏标识包在 `{% block header_logo %}` 里，`dashboard.html` 用 `{% block header_logo %}{% endblock %}` 覆盖成空；大屏自己的 `.ds-header` 里也没有标识（`.ds-brand-logo` 那套已删除，`logo-dark.svg` 已一并移除）。顶栏是**浅色**（资源管控中心与四个壳页面都走 `base.html`），所以用 `logo-light.svg`——**选配色看底色、不看页面类型**。用的是**紧凑版**几何（去虚线监控环、线条加粗、枢纽节点改实心）——**方案 A 原稿在 34px 下会糊成脏灰**（虚线环 `stroke-width` 2.5–6 + 12 根 `stroke-width` 4 的引脚退化成亚像素噪点），改尺寸前先按实际像素渲染验证，别凭矢量源文件判断。**设计稿与备选方案已删除**（原 `doc/logo/`），仓库里只保留实际在用的两个 SVG；需要其它配色/尺寸时照 `logo-light.svg` 的几何重画，别指望还有源文件可找
+- **系统全称是「算力网络服务质量控制系统」（无「原型」二字）**。改动时注意 `base.html` 的 `<title>` 默认值与 `<span class="header__title">`、以及 `routers/dashboard.py` 传的 `title` 上下文——三处**各写了一份**同名文案，改一处漏一处会让浏览器标题栏与页内顶栏不一致。`references/` 下是旧版独立 Dashboard（已被 `backen/` 取代），**不要跟着改**
 - **大屏地图的布局参数不能想当然**：`china.json` 的 bounding box **含南海诸岛**，整体中心被拉偏下——按 `layoutCenter:['50%','50%']` + `layoutSize:'92%'` 布局时，**北方陆地（黑龙江/漠河）会被容器顶部裁掉**，而底部南海又占掉三成高度。当前全国视图用 `['50%','58%']` + `'96%'`：地图下移并放大，漠河完整露出（实测 y≈16px），台湾/海南完整，代价是南海最南端被容器底部遮住约 70px（那部分本就是海洋）。**放大与下移必须配对调**——放大是**以 layoutCenter 为中心**向两端扩张的，只放大反而让漠河更靠上。改这两个值前，用 `chart.convertToPixel({geoIndex:0}, [lng,lat])` 量关键点（漠河/三亚/台湾南端/曾母暗沙）的屏幕 y 坐标，别靠目测；量的时候要在**真实页面**里量，单独建页测量会因缺少 geo 系列而得出不同的布局结果。省份下钻用 `center`+`zoom` 定位，与 `layoutCenter`/`layoutSize` 互斥，不受影响
 - **大屏「算力枢纽」与「算力集群」是两个不同的概念，别混用**：
   - **算力集群**（顶部 KPI 与地图统计条的「算力集群 N 座/个」）= **在线集群数**，来自 `online_clusters`

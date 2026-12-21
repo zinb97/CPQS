@@ -1,6 +1,6 @@
-# backen — 算力网络 QoS 控制原型（FastAPI 后端）
+# backen — 算力网络服务质量控制系统（FastAPI 后端）
 
-算力网络 QoS 控制原型的 FastAPI 后端。Dashboard 所有指标实时来自 Prometheus，无 mock 数据。
+算力网络服务质量控制系统的 FastAPI 后端。Dashboard 所有指标实时来自 Prometheus，无 mock 数据。
 
 ## 架构
 

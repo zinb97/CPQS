@@ -6,6 +6,7 @@
     <div>
       <a id="backLink" href="/resource/clusters" class="back-link">← 返回集群列表</a>
       <h1 class="resource-page__title" id="hostTitle">{{ instance }}</h1>
+      <span class="node-type" id="nodeTypeBadge" hidden></span>
       <p class="resource-page__subtitle">
         资源管控中心 / 主机详情 · 时序窗口
         <select id="windowSelect" class="inline-select">
@@ -134,6 +135,7 @@
     <div class="panel">
       <div class="panel__title">系统硬件</div>
       <dl class="host-info" id="hostSystem">
+        <div><dt>节点类型</dt><dd id="iNodeType">—</dd></div>
         <div><dt>CPU 型号</dt><dd id="iCpuModel">—</dd></div>
         <div><dt>CPU 频率</dt><dd id="iCpuFreq">—</dd></div>
         <div><dt>CPU 拓扑</dt><dd id="iCpuTopo">—</dd></div>
@@ -558,6 +560,26 @@
     sel.innerHTML = opts.join('');
   }
 
+  // 节点类型（由 collector 判定：node_system_type{type=...}）
+  const NODE_TYPE_LABEL = {
+    virtual: '虚拟机',
+    board: '开发板',
+    physical: '物理机',
+  };
+
+  function renderNodeType(type) {
+    const badge = document.getElementById('nodeTypeBadge');
+    const row = document.getElementById('iNodeType');
+    const known = !!NODE_TYPE_LABEL[type];
+    const label = known ? NODE_TYPE_LABEL[type] : (type || '未知');
+    if (badge) {
+      badge.hidden = !type;
+      badge.textContent = label;
+      badge.className = 'node-type node-type--' + (known ? type : 'unknown');
+    }
+    if (row) row.textContent = label;
+  }
+
   function renderDetail(d) {
     // 标题按「主机名（ip:port）」展示。主机名来自 node_uname_info 的 nodename，
     // 是端口映射场景下区分同 IP 不同机器的唯一标识；拿不到时退回地址。
@@ -660,6 +682,7 @@
         ? `${ci.sockets} 插槽 × ${ci.cores_per_socket} 核 × ${ci.threads_per_core || 1} 线程`
         : '—');
     setText('iCpuPhysical', ci.physical_cores != null ? `${ci.physical_cores} 核` : '—');
+    renderNodeType(d.system_type);
     // ARM 平台专有：CPU 核心/架构版本由 CPU implementer+part 还原，
     // 板卡型号与 SoC 来自设备树（x86 上没有设备树 → 显示 "—"）
     setText('iCpuCore', ci.cpu_core

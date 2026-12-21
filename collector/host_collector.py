@@ -107,6 +107,41 @@ _DISK_EXT_METRICS = (
 # 网卡过滤：网桥 / 容器虚拟网卡 / 旧式命名。bond* 是真实网卡，保留。
 _NET_IGNORED_PREFIXES = ('br', 'docker', 'veth', 'b.')
 
+# ---------------------------------------------------------------------------
+# 主机类型判定（虚拟机 / 开发板 / 物理机）
+# ---------------------------------------------------------------------------
+# 三类主机的判定信号（按判定优先级）：
+#
+# 1. **开发板 (board)**：设备树 model 存在（`/proc/device-tree/model`）。
+#    ARM 嵌入式板子（昇腾 Orange Pi 等）**没有 DMI 固件接口**，硬件标识
+#    只在设备树里；有设备树基本就是开发板 / 嵌入式设备。
+# 2. **虚拟机 (virtual)**：DMI 里的机型或固件厂商是虚拟化厂商，或 CPU
+#    flags 含 `hypervisor`（QEMU/KVM 把 guest CPU 暴露成带该 flag 的模型，
+#    是最通用的虚拟化信号，且不受 DMI 权限影响）。
+#    实测样本：
+#      QEMU    → product_name="Standard PC (i440FX + PIIX, 1996)"、bios_vendor="SeaBIOS"
+#      VMware  → product_name="VMware Virtual Platform"
+#      物理机  → product_name="2288H V6"/"NF5280M6"/"2288H V5"、flags 无 hypervisor
+# 3. **物理机 (physical)**：其余。
+#
+# DMI 的 `system_vendor` 多为 0400 root-only，非 root 运行时读不到，
+# 所以判定主要靠 `product_name` + `bios_vendor` + CPU flags。
+SYSTEM_TYPE_BOARD = 'board'
+SYSTEM_TYPE_VIRTUAL = 'virtual'
+SYSTEM_TYPE_PHYSICAL = 'physical'
+
+# DMI product_name 里的虚拟化特征（小写匹配）
+_VIRTUAL_PRODUCT_KEYWORDS = (
+    'virtual', 'vmware', 'kvm', 'qemu', 'xen', 'virtualbox',
+    'hyper-v', 'hyperv', 'innotek', 'parallels', 'bochs',
+    'standard pc (i440fx', 'virtual machine', 'microsoft corporation',
+)
+
+# DMI bios_vendor / sys_vendor 里的虚拟化特征
+_VIRTUAL_VENDOR_KEYWORDS = (
+    'seabios', 'bochs', 'vmware', 'qemu', 'xen', 'innotek', 'bhyve',
+)
+
 # 每物理核每周期可完成的浮点运算数（一条 FMA 计 2 FLOP：乘 + 加）。
 #
 #   AVX-512 : 512-bit = 16 字节 = 8 个 FP32 / 4 个 FP64，每核 2 条 FMA 流水线
@@ -334,10 +369,12 @@ class HostCollector:
         # /proc/cpuinfo 较大（每核一整段），拓扑与 SIMD 标志一次解析取出，
         # 避免为了 flags 再把整个文件读一遍。
         cpu_info, cpu_flags = self._read_cpu_info()
+        # 主机类型判定要复用 DMI 与 CPU flags（判断虚拟机），故先读出来再传
+        dmi = self._read_dmi()
 
         data = {
             'os': self._read_os_info(),
-            'dmi': self._read_dmi(),
+            'dmi': dmi,
             'board': self._read_board(),
             'uname': self._read_uname(),
             'cpu_stat': self._read_cpu_stat(),
@@ -351,6 +388,8 @@ class HostCollector:
             'diskstats': self._read_diskstats(),
             'mounts': self._read_mounts(),
             'thermal': self._read_thermal(),
+            # 主机类型：虚拟机 / 开发板 / 物理机
+            'system_type': self._read_system_type(dmi, cpu_flags[0]),
         }
         # 峰值算力依赖上面刚解析出的 cpu_info（型号名里的基础频率 + 物理核数）
         # 与 SIMD 标志，必须在字典构造完成后才能算。
@@ -410,6 +449,33 @@ class HostCollector:
             if val:
                 dmi[key] = val
         return dmi
+
+    def _read_system_type(self, dmi: dict, flags: str) -> str:
+        """判定主机类型 → 'virtual' / 'board' / 'physical'。
+
+        `dmi` 是已读出的 DMI 标签字典；`flags` 是 `/proc/cpuinfo` 的 CPU 标志
+        串（虚拟化判定要用其中的 `hypervisor`）。
+        """
+        # 1. 开发板：设备树 model 存在（ARM 嵌入式板子的硬件标识所在）
+        if (self._read_file('/proc/device-tree/model')
+                or self._read_file('/sys/firmware/devicetree/base/model')):
+            return SYSTEM_TYPE_BOARD
+
+        # 2. 虚拟机：DMI 机型/厂商是虚拟化厂商，或 CPU flags 含 hypervisor
+        product = (dmi.get('product_name') or '').lower()
+        vendor = ' '.join((
+            dmi.get('bios_vendor') or '',
+            dmi.get('system_vendor') or '',
+        )).lower()
+        if any(k in product for k in _VIRTUAL_PRODUCT_KEYWORDS):
+            return SYSTEM_TYPE_VIRTUAL
+        if any(k in vendor for k in _VIRTUAL_VENDOR_KEYWORDS):
+            return SYSTEM_TYPE_VIRTUAL
+        if 'hypervisor' in (flags or '').lower():
+            return SYSTEM_TYPE_VIRTUAL
+
+        # 3. 物理机
+        return SYSTEM_TYPE_PHYSICAL
 
     def _read_board(self) -> dict:
         """板卡/SoC 标识（ARM 平台的硬件信息）。
@@ -871,6 +937,12 @@ class HostCollector:
             info = data.get(key) or {}
             if info:
                 writer.add_labels(metric, info)
+
+        # 主机类型：虚拟机 / 开发板 / 物理机。值恒为 1，类型在 type 标签里
+        # （与上面几个「标签即全部内容」的指标同形状）。
+        system_type = data.get('system_type')
+        if system_type:
+            writer.add_labels('node_system_type', {'type': system_type})
 
     def _emit_cpu_info(self, writer: MetricWriter, data: dict) -> None:
         """CPU 型号与拓扑（标签即全部内容）。"""

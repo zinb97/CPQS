@@ -87,6 +87,7 @@
             <th>进程数</th>
             <th>GPU</th>
             <th>NPU</th>
+            <th>类型</th>
             <th>峰值算力</th>
             <th>最近抓取</th>
           </tr>
@@ -277,6 +278,19 @@
     return n.toFixed(2) + ' OPS';
   }
 
+  // 节点类型（由 collector 判定：node_system_type{type=...}）
+  const NODE_TYPE_LABEL = {
+    virtual: '虚拟机',
+    board: '开发板',
+    physical: '物理机',
+  };
+
+  function typeCell(type) {
+    const known = !!NODE_TYPE_LABEL[type];
+    const label = known ? NODE_TYPE_LABEL[type] : '—';
+    return `<span class="node-type node-type--${known ? type : 'unknown'}">${label}</span>`;
+  }
+
   function npuCell(npu) {
     const n = npu || {};
     if (!n.count) return '<span style="color:var(--color-text-muted);">—</span>';
@@ -290,7 +304,7 @@
   function render(nodes) {
     const tbody = document.querySelector('#nodesTable tbody');
     if (!nodes || !nodes.length) {
-      tbody.innerHTML = '<tr><td colspan="11" class="nodes-table__empty">该集群下暂无节点</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="12" class="nodes-table__empty">该集群下暂无节点</td></tr>';
       return;
     }
     tbody.innerHTML = nodes.map((n) => {
@@ -321,6 +335,7 @@
         <td>${n.procs_running ?? '—'}</td>
         <td>${gpuCell}</td>
         <td>${npuCell(n.npu)}</td>
+        <td>${typeCell(n.system_type)}</td>
         <td>${flopsCell(n.flops_peak)}</td>
         <td style="font-size:11px;color:var(--color-text-secondary);">${fmtTime(n.last_scrape)}</td>
       </tr>`;

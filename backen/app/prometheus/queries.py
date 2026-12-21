@@ -342,6 +342,16 @@ Q_NPU_FLOPS_PEAK = "node_npu_flops_peak"
 NPU_PRECISIONS = ("int8", "fp16")
 
 
+# 主机类型（虚拟机 / 开发板 / 物理机），由 collector 判定并以 type 标签上报。
+# 取值：virtual（虚拟机）/ board（开发板）/ physical（物理机）。
+Q_NODE_SYSTEM_TYPE = "node_system_type"
+
+
+def q_node_system_type(instance: str) -> str:
+    """单节点的主机类型（值恒为 1，类型在 type 标签里）。"""
+    return f'node_system_type{{instance="{instance}"}}'
+
+
 def q_node_npu_info(instance: str) -> str:
     """单节点 NPU 身份信息（标签承载型号/产品型/板卡 ID）。"""
     return f'node_npu_info{{instance="{instance}"}}'

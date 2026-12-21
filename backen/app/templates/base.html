@@ -3,19 +3,20 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>{{ title or "算力网络服务质量控制原型系统" }}</title>
+  <title>{{ title or "算力网络服务质量控制系统" }}</title>
   <link rel="stylesheet" href="/static/css/variables.css">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/layout.css">
   <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="icon" type="image/svg+xml" href="/static/logo/favicon.svg">
   {% block extra_head %}{% endblock %}
 </head>
 <body>
   <div class="app-layout">
     <header class="header">
       <div class="header__brand">
-        <div class="header__logo">算</div>
-        <span class="header__title">算力网络服务质量控制原型系统</span>
+        {% block header_logo %}<img class="header__logo" src="/static/logo/logo-light.svg" alt="算核">{% endblock %}
+        <span class="header__title">算力网络服务质量控制系统</span>
         <span class="header__tag">试验网环境</span>
       </div>
       <div style="flex:1;"></div>

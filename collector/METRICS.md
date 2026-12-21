@@ -223,7 +223,24 @@ overlay 等伪文件系统），同一设备挂多处时**只报第一个挂载�
 | `node_os_info` | `pretty_name,name,version_id,version,version_codename,id,id_like,…` | `/etc/os-release` | 键名统一转小写（对齐 node_exporter 惯例） |
 | `node_dmi_info` | `bios_date,bios_vendor,bios_version,product_name[,system_vendor]` | `/sys/class/dmi/id/*` | `system_vendor` 多为 0400 root-only，非 root 运行时读不到；调用端应回退到 `bios_vendor` |
 | `node_board_info` | `model,board_type,soc,compatible` | `/proc/device-tree/*` | **ARM 平台**的硬件标识。x86 没有设备树 → 该指标不发射（x86 用 `node_dmi_info`）。`model` = 板卡型号（如 `Orange Pi Ai Pro 20T`），`soc` = SoC（如 `hisilicon,ascend610`），`compatible` = 完整兼容串列表 |
+| `node_system_type` | `type` | 主机类型，值恒为 1。`type` ∈ `virtual`（虚拟机）/ `board`（开发板）/ `physical`（物理机） |
 | `node_time_seconds` | — | 采集时刻 | 抓取时刻的 Unix 秒 |
+
+**主机类型判定（`node_system_type`）**
+
+三类主机的判定信号（按优先级）：
+
+| 类型 | 判定依据 | 实测样本 |
+|------|----------|----------|
+| `board`（开发板） | 设备树 model 存在（`/proc/device-tree/model`）。ARM 嵌入式板子**没有 DMI 固件接口**，硬件标识只在设备树里 | Orange Pi Ai Pro 20T |
+| `virtual`（虚拟机） | DMI `product_name` / `bios_vendor` 含虚拟化厂商关键词，**或** CPU flags 含 `hypervisor` | QEMU：`product_name="Standard PC (i440FX + PIIX, 1996)"`、`bios_vendor="SeaBIOS"`；VMware：`product_name="VMware Virtual Platform"` |
+| `physical`（物理机） | 其余 | `product_name="2288H V6"` / `"NF5280M6"` / `"2288H V5"`，CPU flags **无** `hypervisor` |
+
+- **`hypervisor` flag 是最通用的虚拟化信号**：QEMU/KVM 会把 guest CPU 暴露成带该
+  flag 的模型，且**不受 DMI 权限影响**（`/sys/class/dmi/id/system_vendor` 多为
+  0400 root-only，非 root 运行时读不到，只能靠 `product_name` + `bios_vendor`）
+- 本环境 17 个节点的分布：物理机 10、虚拟机 5（QEMU 4 + VMware 1）、开发板 2
+- 采集器未升级（无该指标）时后端返回空串，界面按「未知」展示
 
 ---
 
