@@ -193,10 +193,12 @@
 
   function fmtFlops(n) {
     if (n == null || !isFinite(n) || n <= 0) return null;
-    const units = ['GFLOPS', 'TFLOPS', 'PFLOPS', 'EFLOPS'];
-    let i = 0;
-    while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-    return n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2) + ' ' + units[i];
+    const abs = Math.abs(n);
+    if (abs >= 1e18) return (n / 1e18).toFixed(2) + ' EFLOPS';
+    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' PFLOPS';
+    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TFLOPS';
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GFLOPS';
+    return n.toFixed(2) + ' FLOPS';
   }
 
   // 算力单元格：主数字 FP64 峰值，副行 FP32。fp16（Tensor 口径）不占位。

@@ -62,6 +62,14 @@
       <div class="metric-card__value" id="mFlops">—</div>
       <div class="metric-card__sub" id="mFlopsUsed">—</div>
     </div>
+    <div class="metric-card npu-dependent" hidden>
+      <div class="metric-card__header">
+        <span class="metric-card__label">昇腾 NPU</span>
+        <div class="metric-card__icon metric-card__icon--blue">●</div>
+      </div>
+      <div class="metric-card__value" id="mNpuCount">—</div>
+      <div class="metric-card__sub" id="mNpuFlops">—</div>
+    </div>
   </div>
 
   <div class="panel" style="flex:1;min-height:0;">
@@ -78,6 +86,7 @@
             <th>温度</th>
             <th>进程数</th>
             <th>GPU</th>
+            <th>NPU</th>
             <th>峰值算力</th>
             <th>最近抓取</th>
           </tr>
@@ -226,9 +235,12 @@
   }
   function fmtFlops(n) {
     if (n == null || !isFinite(n) || n <= 0) return null;
-    const units = ['GFLOPS', 'TFLOPS', 'PFLOPS', 'EFLOPS'];
-    let i = 0; while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-    return n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2) + ' ' + units[i];
+    const abs = Math.abs(n);
+    if (abs >= 1e18) return (n / 1e18).toFixed(2) + ' EFLOPS';
+    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' PFLOPS';
+    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TFLOPS';
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GFLOPS';
+    return n.toFixed(2) + ' FLOPS';
   }
   function pct(v) { return v == null ? '—' : v.toFixed(1) + '%'; }
 
@@ -254,10 +266,31 @@
       ${sub ? `<div style="font-size:10px;color:var(--color-text-muted);">FP32 ${sub}</div>` : ''}`;
   }
 
+  // NPU 的 int8 峰值单位是 TOPS（定点运算次数/s），不是 FLOPS，
+  // 必须单独格式化，否则 8 TOPS 会被显示成 "8.00 TFLOPS"（量纲错了）。
+  function fmtTops(n) {
+    if (n == null || !isFinite(n) || n <= 0) return '—';
+    const abs = Math.abs(n);
+    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' POPS';
+    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TOPS';
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GOPS';
+    return n.toFixed(2) + ' OPS';
+  }
+
+  function npuCell(npu) {
+    const n = npu || {};
+    if (!n.count) return '<span style="color:var(--color-text-muted);">—</span>';
+    const fp = n.flops_peak || {};
+    const sub = [fmtTops(fp.int8)];
+    if (fp.fp16) sub.push('FP16 ' + fmtFlops(fp.fp16));
+    if (n.aicore_util != null) sub.push('AI Core ' + n.aicore_util.toFixed(0) + '%');
+    return `<strong>${n.count}</strong> 卡<br><span style="font-size:10px;color:var(--color-text-muted);">${sub.filter(Boolean).join(' · ')}</span>`;
+  }
+
   function render(nodes) {
     const tbody = document.querySelector('#nodesTable tbody');
     if (!nodes || !nodes.length) {
-      tbody.innerHTML = '<tr><td colspan="10" class="nodes-table__empty">该集群下暂无节点</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="11" class="nodes-table__empty">该集群下暂无节点</td></tr>';
       return;
     }
     tbody.innerHTML = nodes.map((n) => {
@@ -287,6 +320,7 @@
         <td>${n.max_temp_c == null ? '—' : n.max_temp_c.toFixed(1) + '°C'}</td>
         <td>${n.procs_running ?? '—'}</td>
         <td>${gpuCell}</td>
+        <td>${npuCell(n.npu)}</td>
         <td>${flopsCell(n.flops_peak)}</td>
         <td style="font-size:11px;color:var(--color-text-secondary);">${fmtTime(n.last_scrape)}</td>
       </tr>`;
@@ -316,6 +350,20 @@
       document.getElementById('mCores').textContent = d.cpu_cores ?? '—';
       document.getElementById('mMemTot').textContent = fmtBytes(d.mem_total_bytes);
       renderFlops(d.flops_peak);
+      // 昇腾 NPU 卡片：集群内没有 NPU 时隐藏
+      const cn = d.npu || {};
+      const npuVisible = (cn.count || 0) > 0;
+      document.querySelectorAll('.npu-dependent').forEach((el) => {
+        el.hidden = !npuVisible;
+      });
+      if (npuVisible) {
+        document.getElementById('mNpuCount').textContent = cn.count + ' 卡';
+        const cfp = cn.flops_peak || {};
+        // 副行只放主口径（INT8 TOPS）；FP16 等明细在下方节点表逐台列出，
+        // 卡片宽度有限，全塞进来会被 CSS 截断成 "FP16…"
+        document.getElementById('mNpuFlops').textContent =
+          fmtTops(cfp.int8) + ' INT8';
+      }
       const status = d.status || 'unknown';
       const badge = document.getElementById('clusterStatus');
       badge.hidden = false;

@@ -141,7 +141,13 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 - `host_collector.py` — `HostCollector` 类。分三层：`_read_*` 各读一个 procfs/sysfs 数据源 → `_emit_*` 翻译成指标文本 → `collect()`/`to_json()`/`to_prometheus()`。**指标名与内部字段的映射写成常量表**（`_MEMORY_METRICS`/`_DISK_*_METRICS`/`_NET_FIELDS` 等），新增指标改表即可。
 - `gpu_collector.py` — `GpuCollector` 类，通过 `pynvml` 调用 NVML，覆盖 `DCGM_FI_DEV_*` 指标。指标定义是一张 `(指标名, 取值器)` 的声明式表。`to_prometheus(**_kwargs)` 忽略多余 kwargs，便于上层统一调用。**pynvml 是可选依赖**：`import pynvml` 包在 try/except 里，失败时 `PYNVML_AVAILABLE=False`、`GpuCollector.available=False`，`to_prometheus()` 返回空串（实际是 `"\n"`，exporter 侧会 rstrip+过滤空段，等效于空）——主机侧 `node_*` 指标照常上报。exporter 启动时打一条 `[WARN]` 提示缺 GPU 指标（避免「这台机没 GPU」与「采集器装坏了」混淆）。
 - `promtext.py` — Prometheus 文本曝光格式的写出工具。**标签值的转义只此一处**（`escape_label_value()`，注意没有下划线前缀）：漏转义会让 Prometheus 拒收整次抓取、该 target 全部指标丢失。
-- `metrics_exporter.py` — `MetricsHandler` (`BaseHTTPRequestHandler`) + `MetricsServer` (`ThreadingHTTPServer`)。采集器列表挂在**服务器实例**上（不是 handler 的类属性），避免可变类属性做全局状态。用多线程版（非 `HTTPServer`）：单线程版会被一个慢连接阻塞所有抓取。**采集器实例被所有 HTTP 线程共享**，故 `HostCollector`/`GpuCollector` 都必须「局部组装、整体赋值」`self._data`——边采边改会让并发抓取读到半成品快照。
+- `npu_collector.py` — `NpuCollector` 类，通过 CANN 的 `npu-smi` 采集**昇腾 NPU**（`node_npu_*`）。`npu-smi` 是**可选依赖**（找不到命令就降级为空输出，不影响 `node_*`）。三条要点：
+  - **不能只靠 PATH 找 `npu-smi`**：CANN 装在 `/usr/local/sbin`，而 deploy-tool 用**非交互 SSH** 启动采集器，PATH 里通常没有 sbin 目录 → `shutil.which` 找不到 → NPU 指标**静默缺失**。采集器因此按候选路径查找并用**绝对路径**调用
+  - 只解析 `npu-smi info -t <type>` 的**键值对**输出（`\tKey : Value`，按第一个冒号分割），**不解析默认那张 ASCII 表格**（列位置随版本漂移）
+  - 单次调用约 0.5s，8 个子命令用线程池**并发**执行，总耗时约 0.7s
+- `device_specs.py` — 跨平台的**型号 → 规格**查表（ARM CPU 标称频率、ARM 每核每周期 FLOP、ARM CPU part/implementer → 核心名与厂商名）。ARM 板子**读不到任何硬件频率**（无 cpufreq、无 `cpu MHz`、设备树无 `clock-frequency`、`dmesg` 无、`BogoMIPS` 与频率非线性不能反推），CPU 峰值算力的频率只能按型号查表；查不到就**不发** `node_cpu_flops_peak`，不猜。环境变量 `CPQS_CPU_FREQ_MHZ` 可强制覆盖
+- `metrics_exporter.py` — `MetricsHandler` (`BaseHTTPRequestHandler`) + `MetricsServer` (`ThreadingHTTPServer`)。采集器列表挂在**服务器实例**上（不是 handler 的类属性），避免可变类属性做全局状态。用多线程版（非 `HTTPServer`）：单线程版会被一个慢连接阻塞所有抓取。**采集器实例被所有 HTTP 线程共享**，故 `HostCollector`/`GpuCollector`/`NpuCollector` 都必须「局部组装、整体赋值」`self._data`——边采边改会让并发抓取读到半成品快照。
+- **每个采集器的 `to_prometheus()` 都必须先 `data = self.collect()`**：`metrics_exporter` 只调 `to_prometheus()`，**不会**单独调 `collect()`。漏掉这行 → 采集器永远返回初始的空快照，且**不报任何错**（NPU 采集器就踩过这个坑）
 - **指标清单见 `collector/METRICS.md`**（采集了哪些内容、每个指标什么含义、口径与陷阱、backen 侧的 PromQL 对照）。改采集逻辑或新增指标后**必须同步更新该文件**；文档里提到的指标名要与 `/metrics` 实际输出严格一致（可用脚本比对）。
 - 采集器的 `GET /health` 返回 `OK`，是 backen「浏览器侧时延测量」页的探测目标；该响应带 `Timing-Allow-Origin: *` + `Access-Control-Allow-Origin: *`（前者让浏览器跨源场景也能拿到 DNS/TCP握手/首字节分段耗时——没有它浏览器会把分段字段清零，页面只能给「总耗时」；后者让响应体可读——只回 `OK`，无敏感信息）。**`/metrics` 不带这两个头**。改了采集器要 `deploy.py deploy --all --restart-tasks` 才会生效
 
@@ -156,6 +162,23 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 - `node_uname_info` / `node_os_info` / `node_dmi_info` 的标签值**已做引号/反斜杠转义**（`promtext.escape_label_value()`）
 - **GPU 侧：`DCGM_FI_DRIVER_VERSION` 是标签，不是指标**——它是附加在每个 `DCGM_FI_DEV_*` 指标上的标签（值为驱动版本串），PromQL 里查 `DCGM_FI_DRIVER_VERSION` 会返回空向量。GPU 指标另有 `gpu`/`UUID`/`pci_bus_id`/`device`/`modelName`/`hostname` 标签；卡数用 `count by(cluster) (DCGM_FI_DEV_GPU_UTIL)`
 - **`collector/METRICS.md` 与代码的一致性范围**：文档逐条列出**显式发射**的指标（81 个：18 个 `DCGM_FI_DEV_*` + `node_gpu_flops_peak` + 53 个主机侧 + 9 个协议栈家族的代表名），而 `/proc/net/{snmp,netstat,sockstat}` 的约 290 个内核计数器是**整表透传**、在文档第「协议栈计数」节用命名规则 `node_<表名>_<协议>_<字段名>` 描述，不逐条列举。校验时按「文档提到的都真实存在」比，别按「文档列全了所有指标」比
+
+**ARM 平台适配**（昇腾 Orange Pi Ai Pro 20T / SoC `hisilicon,ascend610` / NPU 芯片 `310B1` / 产品型 `Atlas 200I A2`）
+
+ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
+
+| 项 | x86 | ARM |
+|----|------|-----|
+| 型号 | `model name` | **没有** → 由 `CPU implementer`+`CPU part`+`CPU revision` 还原成 `cpu_core`/`cpu_vendor`/`cpu_revision` 标签 |
+| 物理核数 | `cpu cores` | **没有** → 数 `processor` 行 |
+| 插槽数 | `physical id` | **没有** → 单 SoC 记 1 |
+| SIMD 能力 | `flags` | `Features`（含 `asimd`/`neon`） |
+| 架构版本 | 无 | `cpu_arch_version`（由 `CPU architecture`+`CPU variant` 还原，如 `ARMv8.2`） |
+| 硬件标识 | `node_dmi_info`（DMI） | ARM **无 DMI 接口** → 新增 `node_board_info`（设备树 `model`/`soc`/`compatible`） |
+
+- ARM 每核每周期 FLOP：有 ASIMD/NEON → fp32 8 / fp64 4（128-bit 向量、单发射的**保守**口径）；无 NEON → 兜底 2 / 1。ARM 无原生 fp16 SIMD，故不发 fp16
+- ARM 频率只能按型号查表（见 `device_specs.py`），`cpu_mhz_source` 标签标明来源（`cpuinfo` / `spec_table`）
+- **昇腾 NPU 算力与 CPU/GPU 算力不可相加**：`node_npu_flops_peak{precision="int8"}` 是 **TOPS**（定点运算次数/s），不是 FLOPS。int8 值来自 `npu-smi info -t nve-level`（设备自己上报，如 `8T_1.0GHz`），fp16 由其 2:1 换算而来
 
 数据源列表（/etc/os-release, /sys/class/dmi/id/*, /proc/stat, /proc/loadavg, /proc/meminfo, /proc/net/{snmp,dev,sockstat,netstat}, /proc/diskstats, /proc/mounts, /sys/class/thermal/thermal_zone*）和过滤规则（跳过 `loop*`, `lo`, `br*`, `docker*`, `veth*`, `b.*`，磁盘按 top-level 规则过滤）详见 `host_collector.py` 的 `_collect_all()` 与各 `_read_*` 方法。
 
@@ -173,7 +196,9 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
     - 另有 `GET /health/targets`（探测目标清单 JSON，页面自身用它取地址）。**没有服务器侧时延**——backen 不主动探测
 - `GET /api/metrics/qos` 返回**网络 QoS 六维评分**，维度 `key` 依次为 `latency`(时延)/`jitter`(抖动)/`loss`(丢包率)/`availability`(可用性)/`bandwidth`(带宽余量)/`robustness`(抗扰动)，每个维度带 `measured` 布尔标志区分实测值与占位值。抖动无对应指标，用链路时延标准差代理（**注意时延本身是 netem 的配置值**，见上表）；带宽余量的额定值优先取 `qos_link_capacity_bits`（OVS link_speed 实测），拿不到才退回 `Settings.network_rated_mbps`；丢包率是控制器差分算出的**实测值**，`detail` 里同时给出 netem 的配置值作对照
 - **抗扰动维度（`key=robustness`）是「代理指标」**，不是真正的攻击检测：用 collector 上报的 TCP 异常计数器速率算分——`node_snmp_Tcp_AttemptFails`（连接失败）/ `node_snmp_Tcp_{Active,Passive}Opens`（新建连接）得失败率，`node_netstat_TcpExt_ListenDrops`（监听队列溢出=洪泛直证），`node_netstat_IpExt_InNoRoutes`（无路由报文）。三项按 0.6/0.25/0.15 加权，失败率缺失则整个维度不给分。`node_netstat_TcpExt_TCPSynRetrans` 只在 detail 里作旁证、不计分（它是链路丢包表征，已由「丢包率」维度覆盖）。原「安全性」维度无直接指标，已于 2026-10 改名为「抗扰动」以免被误读为安全态势
-- PromQL 集中在 `app/prometheus/queries.py`：Dashboard 卡片常量（`Q_*`）+ 资源管控的模板函数（`q_cluster_*` / `q_node_*`，按 `cluster` 或 `instance` 参数化）+ GPU 段（`DCGM_FI_DEV_*`，含 FLOPs 推算 `q_*_flops_peak`）+ `load_cluster_locations()` 加载 `config/cluster_locations.yaml`
+- PromQL 集中在 `app/prometheus/queries.py`：Dashboard 卡片常量（`Q_*`）+ 资源管控的模板函数（`q_cluster_*` / `q_node_*`，按 `cluster` 或 `instance` 参数化）+ GPU 段（`DCGM_FI_DEV_*`，含 FLOPs 推算 `q_*_flops_peak`）+ **NPU 段（`node_npu_*`）**+ `load_cluster_locations()` 加载 `config/cluster_locations.yaml`
+- **昇腾 NPU 接入范围：主机详情页与集群详情页**（`/api/metrics/hosts/{instance}` 与 `/api/metrics/clusters/{cluster_id}` 的 `npu` 字段）。**没有进大屏口径**——大屏「算力资源分布」环形图按 `flops.fp64` 聚合，而 NPU 的 int8 是 TOPS、量纲不同，混进同一张图会算错。NPU 算力单独成列（`node_npu.flops_peak`），`node_cpu_flops_peak` 仍只含 CPU
+- **算力单位在前端极易写错**：`node_*_flops_peak` 的原始值单位是 **FLOPS/s**，而 NPU 的 int8 是 **TOPS/s**。前端格式化必须**显式阈值换算**（`1e18/1e15/1e12/1e9`），**不能**用「units 数组首项当 GFLOPS 再每次除 1000」的写法——那样差整整 3 个数量级（16 GFLOPS 会显示成 `16 EFLOPS`）。`dashboard.js` 的 `fmtFlops` 是正确写法，`host_detail.html`/`cluster_detail.html`/`clusters.html` 里的同名函数历史上写错过，已统一改正；NPU 的 TOPS 另有 `fmtTops`（单位是 GOPS/TOPS/POPS）
 - `PrometheusClient` (`app/prometheus/client.py`) 异步封装 `/api/v1/{query,query_range,targets,labels}`；**所有异常路径返回安全空值**（让调用端走空状态展示而非抛错）
 - 生命周期：`main.py` 的 `lifespan` 启动时构造 `PrometheusClient` 与 `cluster_meta`，关闭时 `await app.state.prom.close()`（注意是 `PrometheusClient.close()`，不是 `aclose()`——`aclose()` 是它内层 `httpx.AsyncClient` 的方法）
 - **集群元数据只有「省份」没有「大区」**：`config/cluster_locations.yaml` 里已移除 `region` 字段（华中/东北那套），界面统一用 `province`（与 `china.json` 的 `properties.name` 对齐，供地图下钻）。大屏「算力资源分布」环形图按**省份**聚合，「算力中心负载 TOP6」显示 `名称（省份）`，集群列表/主机详情只有「省份」一列。改聚合口径时注意别把 `region` 写回去
@@ -185,6 +210,12 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 - 前端是原生 JS + ECharts，**无构建步骤**；SSR 首屏填充初始快照后靠轮询 5s / 30s
 - **ECharts 必须用本地 vendor 副本，不要改回 CDN**：`app/static/vendor/echarts.min.js`（5.5.0，Apache-2.0，来自 npm `echarts@5.5.0` 的 `dist/echarts.min.js`）。模板引用 `/static/vendor/echarts.min.js`。**本环境无外网出口**——`cdn.jsdelivr.net` / `unpkg.com` DNS 与连接均超时（`registry.npmmirror.com` 反而可达），而 `<script src="https://...">` 是**解析阻塞**的：CDN 不通时浏览器要等连接超时才执行 `dashboard.js`，整页看起来就是"加载不出数据"。Google Fonts 同理已从 `base.html` 移除（`variables.css` 的字体栈已有 `PingFang SC`/`Microsoft YaHei`/monospace 回退）。需要其它 ECharts 版本时用 `npm pack echarts@<ver>`（npmmirror 源）解出 `dist/echarts.min.js` 覆盖，并确认 `echarts.graphic.LinearGradient` 等 API 仍在
 - **集群数据与 ECharts 解耦**：`dashboard.js` 的 `refreshMapData()` 独立轮询 `/api/metrics/map`，**不能**塞回 `initMap()`——后者开头有 `typeof echarts === 'undefined'` 早退，一旦 ECharts 加载失败，里面的 fetch 不执行，「算力中心负载 TOP6」列表和「节点状态」药丸（两者本来不需要 ECharts）会跟着一起空白
+- **大屏地图的布局参数不能想当然**：`china.json` 的 bounding box **含南海诸岛**，整体中心被拉偏下——按 `layoutCenter:['50%','50%']` + `layoutSize:'92%'` 布局时，**北方陆地（黑龙江/漠河）会被容器顶部裁掉**，而底部南海又占掉三成高度。当前全国视图用 `['50%','58%']` + `'96%'`：地图下移并放大，漠河完整露出（实测 y≈16px），台湾/海南完整，代价是南海最南端被容器底部遮住约 70px（那部分本就是海洋）。**放大与下移必须配对调**——放大是**以 layoutCenter 为中心**向两端扩张的，只放大反而让漠河更靠上。改这两个值前，用 `chart.convertToPixel({geoIndex:0}, [lng,lat])` 量关键点（漠河/三亚/台湾南端/曾母暗沙）的屏幕 y 坐标，别靠目测；量的时候要在**真实页面**里量，单独建页测量会因缺少 geo 系列而得出不同的布局结果。省份下钻用 `center`+`zoom` 定位，与 `layoutCenter`/`layoutSize` 互斥，不受影响
+- **大屏「算力枢纽」与「算力集群」是两个不同的概念，别混用**：
+  - **算力集群**（顶部 KPI 与地图统计条的「算力集群 N 座/个」）= **在线集群数**，来自 `online_clusters`
+  - **算力枢纽**（地图上的脉冲大点，`effectScatter`）= **FP64 峰值算力 > 1 TFLOPS** 的集群（阈值常量 `HUB_FLOPS_THRESHOLD`）；其余集群是「边缘节点」（小点，`scatter`）。两者仅靠大小 + 涟漪区分，图例只区分 4 种**状态**颜色
+  - 判定必须**显式按算力阈值筛选**，不能取数组前 N 个：后端遍历的是 `set`（Python 字符串哈希默认随机化），不排序的话 hub/edge 划分**每次 backen 重启都会漂移**——同一个集群上次是枢纽、下次变边缘节点。故 `buildMapOption()` 先按 `flops.fp64` 降序排序再按阈值切分（与 TOP6「算力中心」列表同一算力口径）
+  - **算力枢纽的 int8 与 CPU/GPU 的 FLOPS 不可混算**：`node_npu_flops_peak{precision="int8"}` 是 TOPS 不是 FLOPS，地图算力聚合只用 `flops.fp64`
 
 **大屏排障要点**：PromQL 写错是**静默失败**。聚合函数必须小写（`sum()` 而非 `SUM()`，大写会被 Prometheus 判解析错误返回 422）；指标名写错则返回空向量。两种情况都会被 `raise_for_status()` + `asyncio.gather(return_exceptions=True)` 吞掉，表现为指标卡显示 "—" 且**无任何报错**。改 PromQL 后若卡片仍空，先确认指标在 QoSController/collector 的 `/metrics` 中真实存在。
 

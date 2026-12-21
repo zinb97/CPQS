@@ -25,6 +25,8 @@ from typing import Any
 
 from promtext import MetricWriter
 
+import device_specs
+
 
 # ---------------------------------------------------------------------------
 # 常量：指标名 ↔ 内部字段的映射表
@@ -179,8 +181,17 @@ def _parse_base_ghz(model_name: str | None) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def _flops_per_cycle(flags: str, vendor_id: str) -> dict:
-    """按 SIMD 能力返回每核每周期 FLOP 数。"""
+def _flops_per_cycle(flags: str, vendor_id: str, arch: str = 'x86') -> dict:
+    """按 SIMD 能力返回每核每周期 FLOP 数。
+
+    x86 走 `flags` 里的 avx/avx2/avx512f；ARM 走 `Features` 里的 asimd/neon
+    （ARM 的 `/proc/cpuinfo` 用 `Features` 而非 `flags`，两者不通用）。
+    """
+    if arch == 'arm':
+        low = flags.lower()
+        if 'asimd' in low or 'neon' in low:
+            return device_specs.ARM_FLOPS_PER_CYCLE_ASIMD
+        return device_specs.ARM_FLOPS_PER_CYCLE_SCALAR
     if 'avx512f' in flags and vendor_id.strip().lower() == 'genuineintel':
         return _FLOPS_PER_CYCLE['avx512f']
     if 'avx2' in flags:
@@ -327,6 +338,7 @@ class HostCollector:
         data = {
             'os': self._read_os_info(),
             'dmi': self._read_dmi(),
+            'board': self._read_board(),
             'uname': self._read_uname(),
             'cpu_stat': self._read_cpu_stat(),
             'cpu_info': cpu_info,
@@ -399,6 +411,42 @@ class HostCollector:
                 dmi[key] = val
         return dmi
 
+    def _read_board(self) -> dict:
+        """板卡/SoC 标识（ARM 平台的硬件信息）。
+
+        x86 的硬件标识走 `/sys/class/dmi/id/`（`node_dmi_info`），但 **ARM 没有
+        DMI 固件接口**，该目录不存在 → x86 主机上本指标不发射。
+
+        ARM 的硬件标识在**设备树**里：
+
+        - `/proc/device-tree/model` → 板卡型号（例：`Orange Pi Ai Pro 20T`）
+        - `/proc/device-tree/compatible` → NUL 分隔的兼容串列表，首项通常是 SoC
+          （例：`hisilicon,ascend610`，第二项 `hisilicon,hi1910B-evb` 是板型）
+
+        两个路径都读不到时返回空 dict（x86 即如此），对应指标直接不发。
+        """
+        board: dict = {}
+
+        model = (self._read_file('/proc/device-tree/model')
+                 or self._read_file('/sys/firmware/devicetree/base/model'))
+        if model:
+            board['model'] = model.replace('\x00', '').strip()
+
+        compatible = self._read_file('/proc/device-tree/compatible')
+        if compatible:
+            parts = [p.replace('\x00', '').strip()
+                     for p in compatible.split('\x00') if p.strip()]
+            if parts:
+                # compatible 是 NUL 分隔的列表，顺序为「板型 → 芯片」，
+                # 例如 `hisilicon,hi1910B-evb` + `hisilicon,ascend610`。
+                # SoC 取含 ascend 的项（昇腾平台），否则退回最后一项。
+                board['board_type'] = parts[0]
+                soc = next((p for p in parts if 'ascend' in p.lower()), parts[-1])
+                board['soc'] = soc
+                board['compatible'] = ','.join(parts)
+
+        return board
+
     def _read_uname(self) -> dict:
         """读取 uname 信息。"""
         try:
@@ -454,10 +502,20 @@ class HostCollector:
         return int(fields[1])
 
     def _read_cpu_info(self) -> tuple[dict, tuple]:
-        """读取 CPU 型号、频率与拓扑 → (info, (flags, vendor_id))。
+        """读取 CPU 型号、频率与拓扑 → (info, (flags, vendor_id, arch))。
 
         型号与拓扑来自 /proc/cpuinfo；实际频率从 cpu MHz 字段读取（所有核的平均值）。
         cpufreq 在部分虚拟机/容器中不存在，此时仅上报型号与拓扑，不编造频率。
+
+        **x86 与 ARM 的字段差异**（ARM 板子如昇腾 Orange Pi Ai Pro 20T）：
+
+        | 字段 | x86 | ARM |
+        |------|-----|-----|
+        | 型号 | `model name` | **无** → 用 `CPU implementer`/`CPU part` 还原 |
+        | 物理核数 | `cpu cores` | **无** → 数 `processor` 行 |
+        | 插槽数 | `physical id` | **无** → 单 SoC 记 1 |
+        | 频率 | `cpu MHz` / cpufreq | **无** → 走型号表（`device_specs`） |
+        | SIMD 能力 | `flags` | `Features`（asimd/neon） |
 
         flags 不作为标签上报（约 60 个 flag 会把 node_cpu_info 的标签集撑爆），
         只在本地用于推导每核每周期 FLOP 数。x86 每个核重复一遍相同的 flags 行，
@@ -468,6 +526,8 @@ class HostCollector:
         siblings = cores = 0
         flags = vendor = ''
         cpu_mhz_values: list = []
+        processors = 0
+        arm_impl = arm_part = arm_rev = arm_arch = arm_variant = ''
 
         for line in self._read_lines('/proc/cpuinfo'):
             if ':' not in line:
@@ -484,13 +544,30 @@ class HostCollector:
                 cores = _safe_int(value)
             elif key == 'flags' and not flags:
                 flags = value
+            elif key == 'Features' and not flags:
+                # ARM 用 Features 而不是 flags（NEON/ASIMD 能力在这里）
+                flags = value
             elif key == 'vendor_id' and not vendor:
                 vendor = value
+            elif key == 'CPU implementer' and not arm_impl:
+                arm_impl = value
+            elif key == 'CPU part' and not arm_part:
+                arm_part = value
+            elif key == 'CPU revision' and not arm_rev:
+                arm_rev = value
+            elif key == 'CPU architecture' and not arm_arch:
+                arm_arch = value
+            elif key == 'CPU variant' and not arm_variant:
+                arm_variant = value
+            elif key == 'processor':
+                processors += 1
             elif key == 'cpu MHz':
                 try:
                     cpu_mhz_values.append(float(value))
                 except (ValueError, TypeError):
                     pass
+
+        arch = 'arm' if (arm_impl or arm_part or 'asimd' in flags.lower()) else 'x86'
 
         n_sockets = len(sockets) or 1
         info['sockets'] = n_sockets
@@ -499,10 +576,40 @@ class HostCollector:
             info['physical_cores'] = cores * n_sockets
             if siblings:
                 info['threads_per_core'] = max(1, round(siblings / cores))
+        elif siblings:
+            # 有 siblings 无 cpu cores：siblings 是同插槽的逻辑核数，
+            # 物理核数无从得知，取逻辑核数作为**保守**下界
+            info['cores_per_socket'] = siblings
+            info['physical_cores'] = siblings * n_sockets
+        elif processors:
+            # ARM：无 cpu cores / siblings，processor 行数就是核心数
+            info['cores_per_socket'] = processors
+            info['physical_cores'] = processors * n_sockets
+
+        if arch == 'arm':
+            # ARM 的 CPU 型号靠 implementer + part 还原（没有 model name）
+            core = device_specs.arm_core_name(arm_part)
+            maker = device_specs.arm_vendor_name(arm_impl)
+            if core:
+                info['cpu_core'] = core
+            if maker:
+                info['cpu_vendor'] = maker
+            if arm_rev:
+                info['cpu_revision'] = arm_rev
+            version = device_specs.arm_arch_name(arm_arch, arm_variant)
+            if version:
+                info['cpu_arch_version'] = version
 
         # 保存实际 CPU 频率（所有核的平均值，单位 MHz）
         if cpu_mhz_values:
             info['cpu_mhz'] = sum(cpu_mhz_values) / len(cpu_mhz_values)
+            info['cpu_mhz_source'] = 'cpuinfo'
+        else:
+            # ARM 板子读不到任何频率来源，退到型号表 / 环境变量
+            freq = self._lookup_cpu_freq_mhz()
+            if freq:
+                info['cpu_mhz'] = freq
+                info['cpu_mhz_source'] = 'spec_table'
 
         cpufreq = '/sys/devices/system/cpu/cpu0/cpufreq'
         for key, filename in (
@@ -513,16 +620,44 @@ class HostCollector:
             if raw and raw.isdigit():
                 info[key] = int(raw) // 1000
 
-        return info, (flags, vendor)
+        return info, (flags, vendor, arch)
+
+    def _lookup_cpu_freq_mhz(self) -> float | None:
+        """CPU 标称频率（MHz）：环境变量 → 型号表。都没有返回 None。
+
+        见 `device_specs` 顶部说明：ARM 板子没有任何硬件频率读数接口，
+        只能按型号查表；查不到就不发峰值算力指标。
+        """
+        freq = device_specs.cpu_freq_mhz_from_env()
+        if freq:
+            return freq
+        return device_specs.lookup_cpu_freq_mhz(self._board_model_hints())
+
+    def _board_model_hints(self) -> list:
+        """板卡型号线索（设备树 model / compatible），用于查型号规格表。"""
+        hints = []
+        for path in ('/proc/device-tree/model',
+                     '/sys/firmware/devicetree/base/model'):
+            raw = self._read_file(path)
+            if raw:
+                # 设备树的字符串属性以 NUL 结尾
+                hints.append(raw.replace('\x00', '').strip())
+        compatible = self._read_file('/proc/device-tree/compatible')
+        if compatible:
+            # compatible 是 NUL 分隔的多个字符串
+            hints.extend(p.replace('\x00', '').strip()
+                         for p in compatible.split('\x00') if p.strip())
+        return hints
 
     def _read_cpu_flops(self, cpu_info: dict, cpu_flags: tuple) -> dict:
         """推导 CPU 峰值算力 → {precision: FLOPS/s}。
 
-        peak = physical_cores × 实际频率GHz × 每核每周期 FLOP 数。
+        peak = physical_cores × 频率GHz × 每核每周期 FLOP 数。
 
-        缺 physical_cores（部分虚拟化环境的 /proc/cpuinfo 没有 `cpu cores`）或
-        cpu_mhz（从 /proc/cpuinfo 的 cpu MHz 字段读取）时返回空 dict，
-        对应指标直接不发——宁可没有，也不要发一个编造出来的数字。
+        缺 physical_cores（部分虚拟化环境的 /proc/cpuinfo 没有 `cpu cores`）
+        或频率时返回空 dict，对应指标直接不发——宁可没有，也不要发一个编造
+        出来的数字。频率来源：x86 读 `/proc/cpuinfo` 的 `cpu MHz`；ARM 板子
+        没有任何频率读数接口，走型号表（见 `device_specs`）。
         """
         cores = cpu_info.get('physical_cores')
         cpu_mhz = cpu_info.get('cpu_mhz')
@@ -530,8 +665,8 @@ class HostCollector:
             return {}
         # MHz 转换为 GHz
         freq_ghz = cpu_mhz / 1000.0
-        flags, vendor = cpu_flags
-        per_cycle = _flops_per_cycle(flags, vendor)
+        flags, vendor, arch = cpu_flags
+        per_cycle = _flops_per_cycle(flags, vendor, arch)
         return {
             precision: float(cores) * freq_ghz * 1e9 * flops
             for precision, flops in per_cycle.items()
@@ -731,6 +866,7 @@ class HostCollector:
             ('uname', 'node_uname_info'),
             ('os', 'node_os_info'),
             ('dmi', 'node_dmi_info'),
+            ('board', 'node_board_info'),
         ):
             info = data.get(key) or {}
             if info:

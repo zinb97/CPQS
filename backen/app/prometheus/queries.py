@@ -311,6 +311,69 @@ def q_cluster_gpu_flops_peak(precision: str) -> str:
     return f'sum by(cluster) (node_gpu_flops_peak{{precision="{precision}"}})'
 
 
+# ---------------------------------------------------------------------------
+# 昇腾 NPU（node_npu_*）
+# ---------------------------------------------------------------------------
+# 昇腾板卡（例：Orange Pi Ai Pro 20T / Ascend 310B1 / Atlas 200I A2）的算力
+# 主体在 NPU 上，collector 侧由 CANN 的 npu-smi 提供，详见 collector/METRICS.md。
+#
+# **NPU 的 int8 峰值与 CPU/GPU 的 FLOPS 不是同一量纲**：int8 是定点运算
+# 次数/s（TOPS，8 TOPS = 8e12），fp16 虽同为 FLOPS/s 但由 int8 换算而来。
+# 因此 NPU 算力**单独统计**，不并入 `flops_peak`（CPU+GPU 的和）。
+
+Q_NPU_INFO = "node_npu_info"
+Q_NPU_HEALTH = "node_npu_health"
+Q_NPU_AICORE_UTIL = "node_npu_aicore_utilization_percent"
+Q_NPU_AICPU_UTIL = "node_npu_aicpu_utilization_percent"
+Q_NPU_CTRLCPU_UTIL = "node_npu_ctrlcpu_utilization_percent"
+Q_NPU_MEM_BW_UTIL = "node_npu_memory_bandwidth_utilization_percent"
+Q_NPU_MEM_CAPACITY = "node_npu_memory_capacity_bytes"
+Q_NPU_MEM_USED = "node_npu_memory_used_bytes"
+Q_NPU_MEM_UTIL = "node_npu_memory_utilization_percent"
+Q_NPU_HUGEPAGES_TOTAL = "node_npu_hugepages_total"
+Q_NPU_HUGEPAGES_USED = "node_npu_hugepages_used"
+Q_NPU_MEM_CLOCK = "node_npu_memory_clock_mhz"
+Q_NPU_COMPUTE_CLOCK = "node_npu_compute_clock_mhz"
+Q_NPU_POWER = "node_npu_power_watts"
+Q_NPU_TEMP = "node_npu_temperature_celsius"
+Q_NPU_FLOPS_PEAK = "node_npu_flops_peak"
+
+# NPU 算力的精度口径。int8 是设备直接上报的，fp16 由其换算而来。
+NPU_PRECISIONS = ("int8", "fp16")
+
+
+def q_node_npu_info(instance: str) -> str:
+    """单节点 NPU 身份信息（标签承载型号/产品型/板卡 ID）。"""
+    return f'node_npu_info{{instance="{instance}"}}'
+
+
+def q_node_npu_count(instance: str) -> str:
+    """单节点 NPU 芯片数。"""
+    return f'count(node_npu_info{{instance="{instance}"}})'
+
+
+def q_node_npu_flops_peak(instance: str, precision: str) -> str:
+    """单节点 NPU 峰值算力（int8: TOPS/s；fp16: FLOPS/s）。"""
+    return f'node_npu_flops_peak{{instance="{instance}",precision="{precision}"}}'
+
+
+def q_cluster_npu_count(cluster_id: str) -> str:
+    """集群 NPU 芯片数。"""
+    return f'count by(cluster) (node_npu_info{{cluster="{cluster_id}"}})'
+
+
+def q_cluster_npu_util(cluster_id: str) -> str:
+    """集群 NPU 平均 AI Core 利用率（%）。"""
+    return (f'avg by(cluster) '
+            f'(node_npu_aicore_utilization_percent{{cluster="{cluster_id}"}})')
+
+
+def q_cluster_npu_flops_peak(cluster_id: str, precision: str) -> str:
+    """集群 NPU 峰值算力合计（int8: TOPS/s；fp16: FLOPS/s）。"""
+    return (f'sum by(cluster) '
+            f'(node_npu_flops_peak{{cluster="{cluster_id}",precision="{precision}"}})')
+
+
 def load_cluster_locations(path: str | Path) -> dict[str, dict[str, Any]]:
     """加载集群元数据 → {cluster_id: {name, province, location, ...}}。
 

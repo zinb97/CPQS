@@ -19,6 +19,7 @@ from urllib.parse import urlparse
 
 from gpu_collector import GpuCollector, PYNVML_AVAILABLE, PYNVML_IMPORT_ERROR
 from host_collector import HostCollector
+from npu_collector import NpuCollector, NPU_SMI_AVAILABLE
 
 
 _INDEX_HTML = '''<!DOCTYPE html>
@@ -144,7 +145,7 @@ class MetricsExporter:
     def __init__(self, port: int = 9100, collectors: Iterable | None = None):
         self.port = port
         self.collectors = list(collectors) if collectors is not None \
-            else [HostCollector(), GpuCollector()]
+            else [HostCollector(), GpuCollector(), NpuCollector()]
         self.server = None
 
     def _warn_gpu_unavailable(self) -> None:
@@ -163,9 +164,22 @@ class MetricsExporter:
         )
         print('[WARN] 如需 GPU 指标，请执行: pip install nvidia-ml-py')
 
+    def _warn_npu_unavailable(self) -> None:
+        """NPU 采集不可用时给出一次性提示。
+
+        找不到 `npu-smi` 说明这台机器没装 CANN（不是昇腾平台，或没装驱动），
+        NPU 指标缺失属正常。不提示的话，运维看到 `node_npu_*` 一条都没有时
+        无从判断是「这台机器没 NPU」还是「采集器装坏了」。
+        """
+        if NPU_SMI_AVAILABLE:
+            return
+        print('[INFO] 未找到 npu-smi（CANN 未安装），NPU 指标（node_npu_*）将缺失；'
+              '主机侧 node_* 指标不受影响。')
+
     def start(self) -> None:
         """启动 HTTP 服务器（阻塞直到 stop() 或 Ctrl-C）。"""
         self._warn_gpu_unavailable()
+        self._warn_npu_unavailable()
         self.server = MetricsServer(("", self.port), MetricsHandler, self.collectors)
         print(f'Metrics exporter started on http://:{self.port}/metrics')
         print(f'Prometheus 抓取地址: http://localhost:{self.port}/metrics')

@@ -45,8 +45,40 @@
 |------|------|------|
 | `node_cpu_cores` | — | 逻辑核数（由 `/proc/stat` 的 `cpuN` 行数得出） |
 | `node_cpu_seconds_total` | `mode` | 各模式累计 CPU 时间（**秒**）。`mode` ∈ user/nice/system/idle/iowait/irq/softirq/steal，**全核心聚合，没有 cpu 标签** |
-| `node_cpu_info` | `model_name,sockets,cores_per_socket,physical_cores,threads_per_core,cpu_mhz,max_mhz,min_mhz` | 型号与拓扑信息，值恒为 1。`cpu_mhz` 是实际运行频率（所有核平均值），`max_mhz`/`min_mhz` 来自 cpufreq |
+| `node_cpu_info` | `model_name,sockets,cores_per_socket,physical_cores,threads_per_core,cpu_mhz,cpu_mhz_source,max_mhz,min_mhz`（x86）<br>`cpu_core,cpu_vendor,cpu_revision,cpu_arch_version`（ARM 追加） | 型号与拓扑信息，值恒为 1。`cpu_mhz` 是实际运行频率（所有核平均值），`max_mhz`/`min_mhz` 来自 cpufreq |
 | `node_cpu_flops_peak` | `precision` | CPU 峰值算力（FLOPS/s），`precision` ∈ fp32/fp64 |
+
+**x86 与 ARM 的字段差异**
+
+ARM 板子（如昇腾 Orange Pi Ai Pro 20T，SoC `hisilicon,ascend610`）的
+`/proc/cpuinfo` 与 x86 差别很大，采集器按下面这张表适配：
+
+| 项 | x86 | ARM |
+|----|------|-----|
+| 型号 | `model name` | **没有该字段** → 由 `CPU implementer` + `CPU part` + `CPU revision` 还原成 `cpu_core`/`cpu_vendor`/`cpu_revision` |
+| 物理核数 | `cpu cores` | **没有该字段** → 数 `processor` 行数 |
+| 插槽数 | `physical id` | **没有该字段** → 单 SoC 记 1 |
+| SIMD 能力 | `flags` | `Features`（含 `asimd`/`neon`） |
+| 架构版本 | 无 | `cpu_arch_version`（由 `CPU architecture` + `CPU variant` 还原，如 `ARMv8.2`） |
+
+- `cpu_core` 查 ARM 官方架构 ID 表还原（未收录的核心保留原始 hex，如 `0xd02`）；
+  `cpu_vendor` 同理查 implementer 表（未收录保留 hex）。
+- `cpu_mhz_source` 标明频率来源：`cpuinfo` = 读 `/proc/cpuinfo` 的 `cpu MHz`；
+  `spec_table` = 按型号查表（见下）。
+
+**ARM 平台的频率问题**
+
+ARM 板子**读不到任何硬件频率**：没有 cpufreq、`/proc/cpuinfo` 没有
+`cpu MHz`、设备树没有 `clock-frequency`、`dmesg` 也没有。`BogoMIPS` 是
+`lpj` 标定值，与频率非线性，不能反推。
+
+因此 CPU 频率按下面顺序取，都取不到就**不发** `node_cpu_flops_peak`：
+
+1. 环境变量 `CPQS_CPU_FREQ_MHZ`（运维显式指定，最高优先级）
+2. `device_specs.py` 的型号表（键为板卡型号或 SoC 标识，子串匹配）
+
+型号表里的频率是**标称频率**（表示"装了多少算力"这一静态容量），不是实测
+运行频率——这类板子没有频率读数接口。
 
 **口径提示**
 
@@ -57,11 +89,14 @@
   `ignoring(mode)` 不能省。
 - `iowait` **不单独扣除**——它表示 CPU 在等 I/O，但仍然消耗了时间片，算「忙碌」。
   这与 `top` / node_exporter 一致。
-- `node_cpu_flops_peak` = 物理核数 × 实际频率(Hz) × 每核每周期 FLOP 数。
-  - **实际频率**：从 `/proc/cpuinfo` 的 `cpu MHz` 字段读取（所有核的平均值），
-    反映当前实际运行频率（包括睿频、节能等动态调整）。读取不到就**不发这个指标**，不猜。
-  - 每核每周期 FLOP：AVX-512 → fp32 32 / fp64 16；AVX2 → fp32 16 / fp64 8；
-    兜底 2 / 1。
+- `node_cpu_flops_peak` = 物理核数 × 频率(Hz) × 每核每周期 FLOP 数。
+  - **频率**：x86 从 `/proc/cpuinfo` 的 `cpu MHz` 字段读取（所有核的平均值），
+    反映当前实际运行频率（包括睿频、节能等动态调整）。ARM 走上面的型号表。
+    两者都取不到就**不发这个指标**，不猜。
+  - 每核每周期 FLOP：
+    - x86：AVX-512 → fp32 32 / fp64 16；AVX2 → fp32 16 / fp64 8；兜底 2 / 1。
+    - ARM：有 ASIMD/NEON → fp32 8 / fp64 4（128-bit 向量、单发射的**保守**口径，
+      ARM 没有原生 fp16 SIMD，故不发 fp16）；无 NEON → 兜底 2 / 1。
   - **AMD 护栏**：Zen 4/5 在 `/proc/cpuinfo` 里宣称 `avx512f`，实际是 2×256-bit
     双泵 FMA、没有原生 512-bit 执行单元，按 flags 判定会高估 2 倍。
     因此 avx512 档位只对 GenuineIntel 开放，AMD 落到 avx2 档（两个方向都保守）。
@@ -187,6 +222,7 @@ overlay 等伪文件系统），同一设备挂多处时**只报第一个挂载�
 | `node_uname_info` | `sysname,nodename,release,version,machine` | `platform.uname()` | **`nodename` 就是主机名**，端口映射场景下区分同 IP 多台机器的唯一稳定标识 |
 | `node_os_info` | `pretty_name,name,version_id,version,version_codename,id,id_like,…` | `/etc/os-release` | 键名统一转小写（对齐 node_exporter 惯例） |
 | `node_dmi_info` | `bios_date,bios_vendor,bios_version,product_name[,system_vendor]` | `/sys/class/dmi/id/*` | `system_vendor` 多为 0400 root-only，非 root 运行时读不到；调用端应回退到 `bios_vendor` |
+| `node_board_info` | `model,board_type,soc,compatible` | `/proc/device-tree/*` | **ARM 平台**的硬件标识。x86 没有设备树 → 该指标不发射（x86 用 `node_dmi_info`）。`model` = 板卡型号（如 `Orange Pi Ai Pro 20T`），`soc` = SoC（如 `hisilicon,ascend610`），`compatible` = 完整兼容串列表 |
 | `node_time_seconds` | — | 采集时刻 | 抓取时刻的 Unix 秒 |
 
 ---
@@ -227,7 +263,57 @@ overlay 等伪文件系统），同一设备挂多处时**只报第一个挂载�
 
 ---
 
-## 十一、协议栈计数（node_snmp_* / node_netstat_* / node_sockstat_*）
+## 十一、昇腾 NPU（node_npu_*）
+
+通过 CANN 自带的 `npu-smi` 采集。用于**昇腾平台**（例：Orange Pi Ai Pro 20T，
+SoC `hisilicon,ascend610`，NPU 芯片 `310B1`，产品型 `Atlas 200I A2`）——
+这类板子的算力主体在 NPU 而不是 CPU 上。
+
+| 指标 | 标签 | 含义 |
+|------|------|------|
+| `node_npu_info` | `npu_id,chip_name,chip_version,chip_type,product_type,board_id` | 芯片身份信息，值恒为 1 |
+| `node_npu_health` | `status,error_code` | 健康状态与错误码，值恒为 1。`status` ∈ `Normal`/`Alarm`/`Warning`；非 `Normal` 时 `error_code` 给出具体编码 |
+| `node_npu_aicore_utilization_percent` | — | AI Core（矩阵单元）利用率（%） |
+| `node_npu_aicpu_utilization_percent` | — | AI CPU（向量标量单元）利用率（%） |
+| `node_npu_ctrlcpu_utilization_percent` | — | 控制 CPU 利用率（%） |
+| `node_npu_memory_bandwidth_utilization_percent` | — | 显存带宽利用率（%） |
+| `node_npu_memory_capacity_bytes` | — | 设备内存容量（字节） |
+| `node_npu_memory_used_bytes` | — | 设备内存已用（字节） |
+| `node_npu_memory_utilization_percent` | — | 设备内存使用率（%） |
+| `node_npu_hugepages_total` | — | 大页总页数 |
+| `node_npu_hugepages_used` | — | 大页已用页数 |
+| `node_npu_hugepages_utilization_percent` | — | 大页使用率（%） |
+| `node_npu_memory_clock_mhz` | — | 显存/设备内存频率（MHz） |
+| `node_npu_compute_clock_mhz` | — | 计算单元标称频率（MHz），来自 nve level |
+| `node_npu_power_watts` | — | NPU 实时功耗（W） |
+| `node_npu_temperature_celsius` | — | NPU 温度（°C） |
+| `node_npu_flops_peak` | `precision` | NPU 峰值算力，`precision` ∈ int8/fp16 |
+
+**口径提示**
+
+- **`npu-smi` 是可选依赖**：没装 CANN（找不到命令）时**只有这批指标缺失**，
+  主机侧 `node_*` 照常上报；exporter 启动时会打一条 `[INFO]` 提示。主机没装
+  CANN ≠ 采集器坏了。
+- **不能只靠 PATH 找 `npu-smi`**：CANN 把它装在 `/usr/local/sbin`，而
+  deploy-tool 通过**非交互 SSH** 启动采集器时 PATH 里通常没有 sbin 目录，
+  `shutil.which` 会找不到它 → NPU 指标静默缺失。采集器因此按
+  `/usr/local/sbin` `/usr/local/bin` `/usr/sbin` `/sbin` 等候选路径查找，
+  并用**绝对路径**调用。
+- **`node_npu_flops_peak` 的 int8 值是设备自己上报的**：来自
+  `npu-smi info -t nve-level` 的算力等级，形如 `8T_1.0GHz`（8 TOPS INT8 @
+  1.0GHz），**不是查规格表得来的**，也不需要维护型号→规格表。fp16 值由
+  int8 按 2:1 换算（每条 fp16 运算需 2 次 int8 运算量），属**换算值**。
+  读不到 nve level 时**不发这两个指标**，不猜。
+- `npu-smi` 单次调用约 0.5s，采集器用线程池**并发**执行 8 个子命令
+  （`usages`/`nve-level`/`board`/`product`/`health`/`temp`/`power`/`memory`），
+  总耗时约等于最慢的一次（实测 ~0.7s）。
+- 只用 `npu-smi info -t <type>` 的**键值对**输出（`\tKey : Value`，按第一个
+  冒号分割），**不解析默认那张 ASCII 表格**——表格的列位置随版本漂移，
+  解析它很脆。
+
+---
+
+## 十二、协议栈计数（node_snmp_* / node_netstat_* / node_sockstat_*）
 
 这三族是**内核协议栈的累计计数器**，由 `/proc/net/snmp`、`/proc/net/netstat`、
 `/proc/net/sockstat` 平铺而来。命名规则：
@@ -266,21 +352,26 @@ node_sockstat_TCP_inuse
 
 ---
 
-## 十二、算力（FLOPS）汇总
+## 十三、算力（FLOPS）汇总
 
 | 指标 | 含义 |
 |------|------|
 | `node_cpu_flops_peak{precision}` | CPU 峰值算力（FLOPS/s），fp32/fp64 |
 | `node_gpu_flops_peak{...,precision}` | 单卡峰值算力（FLOPS/s），fp32/fp64/fp16 |
+| `node_npu_flops_peak{precision}` | 昇腾 NPU 峰值算力，int8（设备上报）/ fp16（换算） |
 
 **已用算力不采集**，由「峰值 × 设备利用率」在后端算出。CPU 与 GPU 的相加
 放在 Python 侧做，**不写进 PromQL**：两族指标标签集不同（GPU 多了
 gpu/UUID/modelName/pci_bus_id），跨族相加要写 `on(instance) group_left()`，
 极易写错且**错得静默**。
 
+**三族算力不可直接相加**：CPU/GPU 的单位是 FLOPS/s（浮点），NPU 的
+`int8` 是 TOPS（整数量级，8 TOPS ≈ 8e12 次定点运算/s）。昇腾板的算力主体
+在 NPU 上，后端按 `precision` 分别统计，不做跨精度合并。
+
 ---
 
-## 十三、消费方对照（backen 的 PromQL）
+## 十四、消费方对照（backen 的 PromQL）
 
 | backen 用途 | 指标 |
 |-------------|------|
@@ -299,7 +390,7 @@ gpu/UUID/modelName/pci_bus_id），跨族相加要写 `on(instance) group_left()
 
 ---
 
-## 十四、验证
+## 十五、验证
 
 ```bash
 cd collector && python -m py_compile host_collector.py metrics_exporter.py gpu_collector.py

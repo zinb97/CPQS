@@ -31,6 +31,14 @@
       <div class="metric-card__value" id="mGpuCount">—</div>
       <div class="metric-card__sub" id="mGpuModel">—</div>
     </div>
+    <div class="metric-card npu-dependent" hidden>
+      <div class="metric-card__header">
+        <span class="metric-card__label">昇腾 NPU</span>
+        <div class="metric-card__icon metric-card__icon--blue">●</div>
+      </div>
+      <div class="metric-card__value" id="mNpuCount">—</div>
+      <div class="metric-card__sub" id="mNpuModel">—</div>
+    </div>
     <div class="metric-card">
       <div class="metric-card__header">
         <span class="metric-card__label">CPU 核数</span>
@@ -130,12 +138,35 @@
         <div><dt>CPU 频率</dt><dd id="iCpuFreq">—</dd></div>
         <div><dt>CPU 拓扑</dt><dd id="iCpuTopo">—</dd></div>
         <div><dt>物理核心</dt><dd id="iCpuPhysical">—</dd></div>
+        <div><dt>CPU 核心</dt><dd id="iCpuCore">—</dd></div>
+        <div><dt>架构版本</dt><dd id="iCpuArchVersion">—</dd></div>
+        <div><dt>板卡型号</dt><dd id="iBoardModel">—</dd></div>
+        <div><dt>SoC</dt><dd id="iSoc">—</dd></div>
         <div><dt>操作系统</dt><dd id="iPrettyName">—</dd></div>
         <div><dt>内核版本</dt><dd id="iKernel">—</dd></div>
         <div><dt>架构</dt><dd id="iArch">—</dd></div>
         <div><dt>产品型号</dt><dd id="iProduct">—</dd></div>
         <div><dt>厂商</dt><dd id="iVendor">—</dd></div>
         <div><dt>BIOS 版本</dt><dd id="iBios">—</dd></div>
+      </dl>
+    </div>
+
+    <div class="panel npu-dependent" hidden>
+      <div class="panel__title">昇腾 NPU</div>
+      <dl class="host-info">
+        <div><dt>芯片型号</dt><dd id="iNpuChip">—</dd></div>
+        <div><dt>产品型号</dt><dd id="iNpuProduct">—</dd></div>
+        <div><dt>芯片版本</dt><dd id="iNpuVersion">—</dd></div>
+        <div><dt>峰值算力 (INT8)</dt><dd id="iNpuFlops">—</dd></div>
+        <div><dt>峰值算力 (FP16)</dt><dd id="iNpuFlopsFp16">—</dd></div>
+        <div><dt>AI Core 利用率</dt><dd id="iNpuUtil">—</dd></div>
+        <div><dt>AI CPU 利用率</dt><dd id="iNpuAicpuUtil">—</dd></div>
+        <div><dt>设备内存</dt><dd id="iNpuMem">—</dd></div>
+        <div><dt>显存频率</dt><dd id="iNpuMemClock">—</dd></div>
+        <div><dt>计算频率</dt><dd id="iNpuComputeClock">—</dd></div>
+        <div><dt>功耗</dt><dd id="iNpuPower">—</dd></div>
+        <div><dt>温度</dt><dd id="iNpuTemp">—</dd></div>
+        <div><dt>健康状态</dt><dd id="iNpuHealth">—</dd></div>
       </dl>
     </div>
   </div>
@@ -282,9 +313,22 @@
   // 算力单位按量级自适应，保证数值落在 [1, 1000) 区间
   function fmtFlops(n) {
     if (n == null || !isFinite(n) || n <= 0) return '—';
-    const units = ['GFLOPS', 'TFLOPS', 'PFLOPS', 'EFLOPS'];
-    let i = 0; while (n >= 1000 && i < units.length - 1) { n /= 1000; i++; }
-    return n.toFixed(n >= 100 ? 0 : n >= 10 ? 1 : 2) + ' ' + units[i];
+    const abs = Math.abs(n);
+    if (abs >= 1e18) return (n / 1e18).toFixed(2) + ' EFLOPS';
+    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' PFLOPS';
+    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TFLOPS';
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GFLOPS';
+    return n.toFixed(2) + ' FLOPS';
+  }
+  // NPU 的 int8 峰值单位是 TOPS（定点运算次数/s），不是 FLOPS，
+  // 必须单独格式化，否则 8 TOPS 会被显示成 "8.00 TFLOPS"（量纲错了）。
+  function fmtTops(n) {
+    if (n == null || !isFinite(n) || n <= 0) return '—';
+    const abs = Math.abs(n);
+    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' POPS';
+    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TOPS';
+    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GOPS';
+    return n.toFixed(2) + ' OPS';
   }
   // 主数值取 FP64（HPC/TOP500 口径），副行补充 FP32 与 Tensor 口径。
   function renderFlops(peak) {
@@ -552,6 +596,41 @@
         main ? (models.length > 1 ? `${main.model} +${models.length - 1} 型号` : main.model) : '—');
     }
 
+    // 昇腾 NPU 可见性：npu.count === 0 时隐藏 NPU 卡片与面板。
+    // 卡片与面板在 SSR 里就是 hidden，避免接口返回前闪现一张空区块。
+    const npu = d.npu || {};
+    const NPU_VISIBLE = (npu.count || 0) > 0;
+    document.querySelectorAll('.npu-dependent').forEach((el) => {
+      el.hidden = !NPU_VISIBLE;
+    });
+    if (NPU_VISIBLE) {
+      const ni = npu.info || {};
+      const nh = npu.health || {};
+      const fp = npu.flops_peak || {};
+      setText('mNpuCount', npu.count + ' 卡');
+      setText('mNpuModel', ni.product_type
+        ? `${ni.chip_name || ''} · ${ni.product_type}` : (ni.chip_name || '—'));
+      setText('iNpuChip', ni.chip_name || '—');
+      setText('iNpuProduct', ni.product_type || '—');
+      setText('iNpuVersion', ni.chip_version || '—');
+      setText('iNpuFlops', fmtTops(fp.int8));
+      setText('iNpuFlopsFp16', fmtFlops(fp.fp16));
+      setText('iNpuUtil', npu.aicore_util != null ? npu.aicore_util + ' %' : '—');
+      setText('iNpuAicpuUtil', npu.aicpu_util != null ? npu.aicpu_util + ' %' : '—');
+      setText('iNpuMem', npu.mem_capacity_bytes
+        ? fmtBytes(npu.mem_capacity_bytes)
+          + (npu.mem_used_bytes ? `（已用 ${fmtBytes(npu.mem_used_bytes)}）` : '')
+        : '—');
+      setText('iNpuMemClock', npu.mem_clock_mhz != null ? npu.mem_clock_mhz + ' MHz' : '—');
+      setText('iNpuComputeClock', npu.compute_clock_mhz != null ? npu.compute_clock_mhz + ' MHz' : '—');
+      setText('iNpuPower', npu.power_watts != null ? npu.power_watts + ' W' : '—');
+      setText('iNpuTemp', npu.temp_c != null ? npu.temp_c + ' °C' : '—');
+      setText('iNpuHealth', nh.status
+        ? (nh.status === 'Normal' ? '正常'
+            : `${nh.status}${nh.error_code ? '（' + nh.error_code + '）' : ''}`)
+        : '—');
+    }
+
     setText('iCluster', d.cluster_name || d.cluster_id || '—');
     setText('iHostname', d.hostname || (d.uname && d.uname.nodename) || '—');
     setText('iJob', d.job);
@@ -581,6 +660,14 @@
         ? `${ci.sockets} 插槽 × ${ci.cores_per_socket} 核 × ${ci.threads_per_core || 1} 线程`
         : '—');
     setText('iCpuPhysical', ci.physical_cores != null ? `${ci.physical_cores} 核` : '—');
+    // ARM 平台专有：CPU 核心/架构版本由 CPU implementer+part 还原，
+    // 板卡型号与 SoC 来自设备树（x86 上没有设备树 → 显示 "—"）
+    setText('iCpuCore', ci.cpu_core
+      ? `${ci.cpu_core}${ci.cpu_vendor ? '（' + ci.cpu_vendor + '）' : ''}` : '—');
+    setText('iCpuArchVersion', ci.cpu_arch_version || '—');
+    const bd = d.board || {};
+    setText('iBoardModel', bd.model || '—');
+    setText('iSoc', bd.soc || '—');
 
     const status = d.health || 'unknown';
     const badge = document.getElementById('hostStatus');

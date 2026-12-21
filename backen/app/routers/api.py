@@ -17,6 +17,7 @@ from fastapi.responses import JSONResponse
 from app.prometheus.client import PrometheusClient
 from app.prometheus.queries import (
     FLOPS_PRECISIONS,
+    NPU_PRECISIONS,
     Q_BANDWIDTH_RX_RANGE,
     Q_BANDWIDTH_TX_RANGE,
     Q_CPU_CORES,
@@ -30,6 +31,22 @@ from app.prometheus.queries import (
     Q_LINKS_LOSS_CONFIGURED,
     Q_LINKS_QUALITY,
     Q_MEMORY_TOTAL,
+    Q_NPU_AICORE_UTIL,
+    Q_NPU_AICPU_UTIL,
+    Q_NPU_COMPUTE_CLOCK,
+    Q_NPU_CTRLCPU_UTIL,
+    Q_NPU_FLOPS_PEAK,
+    Q_NPU_HEALTH,
+    Q_NPU_HUGEPAGES_TOTAL,
+    Q_NPU_HUGEPAGES_USED,
+    Q_NPU_INFO,
+    Q_NPU_MEM_BW_UTIL,
+    Q_NPU_MEM_CAPACITY,
+    Q_NPU_MEM_CLOCK,
+    Q_NPU_MEM_USED,
+    Q_NPU_MEM_UTIL,
+    Q_NPU_POWER,
+    Q_NPU_TEMP,
     Q_PACKET_IN,
     Q_RULES_ACTIVE,
     Q_SEC_CONN_FAILS,
@@ -49,6 +66,9 @@ from app.prometheus.queries import (
     q_cluster_max_temp,
     q_cluster_mem_total,
     q_cluster_mem_usage,
+    q_cluster_npu_count,
+    q_cluster_npu_flops_peak,
+    q_cluster_npu_util,
     q_node_boot_time,
     q_node_cpu_cores,
     q_node_cpu_flops_peak,
@@ -67,6 +87,9 @@ from app.prometheus.queries import (
     q_node_mem_total,
     q_node_network_rx,
     q_node_network_tx,
+    q_node_npu_count,
+    q_node_npu_flops_peak,
+    q_node_npu_info,
     q_node_procs_running,
 )
 from app.prometheus.targets import list_node_targets, node_hostnames
@@ -761,6 +784,26 @@ async def _node_flops(request: Request, instance: str) -> dict[str, dict[str, fl
     return out
 
 
+async def _node_npu_flops(request: Request, instance: str) -> dict[str, float]:
+    """单主机的昇腾 NPU 峰值算力 → {"int8": TOPS/s, "fp16": FLOPS/s}。
+
+    **不与 CPU/GPU 的 FLOPS 相加**：int8 是定点运算次数/s，与浮点 FLOPS
+    不是同一量纲（详见 queries.py 的 NPU 段说明）。
+    """
+    results = await asyncio.gather(
+        *(
+            _safe_query(request, q_node_npu_flops_peak(instance, precision))
+            for precision in NPU_PRECISIONS
+        )
+    )
+    out: dict[str, float] = {}
+    for i, precision in enumerate(NPU_PRECISIONS):
+        value = _scalar(results[i])
+        if value is not None:
+            out[precision] = value
+    return out
+
+
 @router.get("/clusters")
 async def clusters(request: Request) -> JSONResponse:
     """集群列表：按 cluster_id 聚合节点目标，叠加 yaml 元数据 + 实时聚合指标。
@@ -910,6 +953,10 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
         _safe_query(request, q_cluster_gpu_count(cluster_id)),
         _safe_query(request, q_cluster_gpu_util(cluster_id)),
         _safe_query(request, q_cluster_gpu_temp(cluster_id)),
+        _safe_query(request, q_cluster_npu_count(cluster_id)),
+        _safe_query(request, q_cluster_npu_util(cluster_id)),
+        _safe_query(request, q_cluster_npu_flops_peak(cluster_id, "int8")),
+        _safe_query(request, q_cluster_npu_flops_peak(cluster_id, "fp16")),
         return_exceptions=True,
     )
 
@@ -918,7 +965,7 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
     for n in cluster_nodes:
         inst = n["instance"]
         if not inst:
-            node_query_jobs.append(asyncio.gather(*(asyncio.sleep(0) for _ in range(10)), return_exceptions=True))
+            node_query_jobs.append(asyncio.gather(*(asyncio.sleep(0) for _ in range(13)), return_exceptions=True))
             continue
         node_query_jobs.append(asyncio.gather(
             _safe_query(request, q_node_cpu_usage(inst)),
@@ -931,6 +978,10 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
             _safe_query(request, q_node_gpu_util(inst)),
             _safe_query(request, q_node_gpu_temp(inst)),
             _safe_query(request, q_node_gpu_mem_used(inst)),
+            # 昇腾 NPU（没有 NPU 的节点这些返回空列表）
+            _safe_query(request, q_node_npu_count(inst)),
+            _safe_query(request, f'node_npu_aicore_utilization_percent{{instance="{inst}"}}'),
+            _safe_query(request, f'node_npu_temperature_celsius{{instance="{inst}"}}'),
             return_exceptions=True,
         ))
     per_node_results = await asyncio.gather(*node_query_jobs, return_exceptions=True)
@@ -940,6 +991,12 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
     per_node_flops = dict(zip(
         [n["instance"] for n in cluster_nodes if n["instance"]],
         await asyncio.gather(*(_node_flops(request, n["instance"])
+                               for n in cluster_nodes if n["instance"])),
+    ))
+    # 每节点 NPU 峰值算力（int8/TOPS 与 fp16/FLOPS 分开，不与 CPU/GPU 相加）
+    per_node_npu_flops = dict(zip(
+        [n["instance"] for n in cluster_nodes if n["instance"]],
+        await asyncio.gather(*(_node_npu_flops(request, n["instance"])
                                for n in cluster_nodes if n["instance"])),
     ))
 
@@ -963,6 +1020,9 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
         gpu_util = _first_scalar(nr, 7)
         gpu_temp = _first_scalar(nr, 8)
         gpu_mem_used = _first_scalar(nr, 9)
+        npu_count = _first_scalar(nr, 10)
+        npu_util = _first_scalar(nr, 11)
+        npu_temp = _first_scalar(nr, 12)
         mem_usage = (
             (mem_total - mem_avail) / mem_total if (mem_total and mem_avail is not None and mem_total > 0) else None
         )
@@ -985,6 +1045,12 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
             "gpu_max_temp_c": _round(gpu_temp, 1),
             "gpu_mem_used_mib": _round(gpu_mem_used, 0),
             "flops_peak": _sum_flops([nf["cpu"], nf["gpu"]]),
+            "npu": {
+                "count": int(npu_count) if npu_count is not None else 0,
+                "aicore_util": _round(npu_util, 1),
+                "temp_c": _round(npu_temp, 1),
+                "flops_peak": (per_node_npu_flops.get(n["instance"]) or {}),
+            },
         })
         nodes_out.append(n_out)
 
@@ -1017,6 +1083,15 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
         "gpu_util": _round(_agg(7), 1),
         "gpu_max_temp_c": _round(_agg(8), 1),
         "flops_peak": _sum_flops(cluster_cpu_peak + cluster_gpu_peak),
+        # 昇腾 NPU 聚合（int8 单位 TOPS/s，与 fp16 的 FLOPS/s 分开给出）
+        "npu": {
+            "count": int(_agg(9)) if _agg(9) is not None else 0,
+            "aicore_util": _round(_agg(10), 1),
+            "flops_peak": {
+                "int8": _agg(11),
+                "fp16": _agg(12),
+            },
+        },
         "nodes": nodes_out,
     }
     return cache_response(payload, max_age=request.app.state.settings.cards_cache_s)
@@ -1169,8 +1244,12 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
     (
         cpu, cpu_cores, cpu_info, load1, mem_total, mem_avail, max_temp, procs,
         boot_time, disk_io, disk_size, net_rx, net_tx,
-        uname_info, os_info, dmi_info,
+        uname_info, os_info, dmi_info, board_info,
         gpu_count, gpu_util, gpu_temp, gpu_mem_used, gpu_models, host_flops,
+        npu_info, npu_count, npu_health, npu_aicore, npu_aicpu, npu_ctrlcpu,
+        npu_mem_bw, npu_mem_cap, npu_mem_used, npu_mem_util,
+        npu_hugepages_total, npu_hugepages_used,
+        npu_mem_clock, npu_compute_clock, npu_power, npu_temp, npu_flops,
     ) = await asyncio.gather(
         _safe_query(request, q_node_cpu_usage(instance)),
         _safe_query(request, q_node_cpu_cores(instance)),
@@ -1188,12 +1267,32 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         _safe_query(request, f'node_uname_info{{instance="{instance}"}}'),
         _safe_query(request, f'node_os_info{{instance="{instance}"}}'),
         _safe_query(request, f'node_dmi_info{{instance="{instance}"}}'),
+        # ARM 平台的板卡/SoC 标识（x86 没有设备树 → 返回空，不发射该指标）
+        _safe_query(request, f'node_board_info{{instance="{instance}"}}'),
         _safe_query(request, q_node_gpu_count(instance)),
         _safe_query(request, q_node_gpu_util(instance)),
         _safe_query(request, q_node_gpu_temp(instance)),
         _safe_query(request, q_node_gpu_mem_used(instance)),
         _safe_query(request, q_node_gpu_models(instance)),
         _node_flops(request, instance),
+        # 昇腾 NPU：没有 NPU 的机器这些查询返回空列表，不影响其它指标
+        _safe_query(request, q_node_npu_info(instance)),
+        _safe_query(request, q_node_npu_count(instance)),
+        _safe_query(request, f'node_npu_health{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_aicore_utilization_percent{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_aicpu_utilization_percent{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_ctrlcpu_utilization_percent{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_memory_bandwidth_utilization_percent{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_memory_capacity_bytes{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_memory_used_bytes{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_memory_utilization_percent{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_hugepages_total{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_hugepages_used{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_memory_clock_mhz{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_compute_clock_mhz{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_power_watts{{instance="{instance}"}}'),
+        _safe_query(request, f'node_npu_temperature_celsius{{instance="{instance}"}}'),
+        _node_npu_flops(request, instance),
         return_exceptions=True,
     )
 
@@ -1288,11 +1387,39 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
             else []
         ),
 
+        # 昇腾 NPU（没有 NPU 的机器 count=0，其余字段为 null，前端据此隐藏区块）
+        "npu": {
+            "count": int(_q(npu_count)) if _q(npu_count) is not None else 0,
+            "info": _info(npu_info),
+            "health": _info(npu_health),
+            "aicore_util": _round(_q(npu_aicore), 1),
+            "aicpu_util": _round(_q(npu_aicpu), 1),
+            "ctrlcpu_util": _round(_q(npu_ctrlcpu), 1),
+            "mem_bw_util": _round(_q(npu_mem_bw), 1),
+            "mem_capacity_bytes": (int(_q(npu_mem_cap))
+                                   if _q(npu_mem_cap) is not None else None),
+            "mem_used_bytes": (int(_q(npu_mem_used))
+                               if _q(npu_mem_used) is not None else None),
+            "mem_util": _round(_q(npu_mem_util), 1),
+            "hugepages_total": (int(_q(npu_hugepages_total))
+                                if _q(npu_hugepages_total) is not None else None),
+            "hugepages_used": (int(_q(npu_hugepages_used))
+                               if _q(npu_hugepages_used) is not None else None),
+            "mem_clock_mhz": _round(_q(npu_mem_clock), 0),
+            "compute_clock_mhz": _round(_q(npu_compute_clock), 0),
+            "power_watts": _round(_q(npu_power), 1),
+            "temp_c": _round(_q(npu_temp), 1),
+            # int8 单位是 TOPS/s（定点运算次数），fp16 是 FLOPS/s（换算值）
+            "flops_peak": (npu_flops if isinstance(npu_flops, dict) else {}),
+        },
+
         # 系统信息
         "cpu_info": _info(cpu_info),
         "uname": uname_map,
         "os": _info(os_info),
         "dmi": _info(dmi_info),
+        # ARM 平台的板卡信息（model/soc/compatible）；x86 上为空 dict
+        "board": _info(board_info),
 
         # 算力：原始 FLOPS/s，按精度分键（fp32/fp64/fp16）。fp16 仅 GPU 有。
         "flops_peak": _sum_flops([hf["cpu"], hf["gpu"]]),

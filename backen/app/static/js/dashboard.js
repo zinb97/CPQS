@@ -4,6 +4,10 @@
   'use strict';
 
   const CONFIG = window.__DASHBOARD_CONFIG__ || {};
+
+// 「算力枢纽」的算力门槛（FP64 峰值，FLOPS/s）：1 TFLOPS。
+// 达到该门槛的集群在地图上画成脉冲大点，其余画成小点。
+const HUB_FLOPS_THRESHOLD = 1e12;
   const CARDS_MS = CONFIG.cardsRefreshMs || 5000;
   const CHARTS_MS = CONFIG.chartsRefreshMs || 30000;
 
@@ -222,10 +226,21 @@
   }
 
   function buildMapOption() {
-    const visible = visibleClusters();
-    // 前 3 个 cluster 视为 hub（脉冲散点），其余视为 edge
-    const hubs = visible.slice(0, 3);
-    const edges = visible.slice(3);
+    // 「算力枢纽」的判定：**FP64 峰值算力超过 1 TFLOPS** 的集群（脉冲大点），
+    // 其余为「边缘节点」（小点）。口径与下方 TOP6「算力中心」列表一致
+    // （都用 node_*_flops_peak 的 fp64 原始 FLOPS/s 值）。
+    //
+    // 按算力降序是为了让 hubs / edges 各自内部顺序确定：后端遍历的是 set
+    // （Python 字符串哈希默认随机化），不排序的话同一集群在 backen 重启
+    // 前后可能一会儿是枢纽、一会儿是边缘节点。
+    const peakOf = (c) => (c.flops && c.flops.fp64 > 0 ? c.flops.fp64 : 0);
+    const visible = visibleClusters().slice().sort((a, b) => {
+      const diff = peakOf(b) - peakOf(a);
+      if (diff !== 0) return diff;
+      return String(a.id || '').localeCompare(String(b.id || ''));
+    });
+    const hubs = visible.filter((c) => peakOf(c) > HUB_FLOPS_THRESHOLD);
+    const edges = visible.filter((c) => peakOf(c) <= HUB_FLOPS_THRESHOLD);
 
     // 省视图：以集群经纬度几何中心为地图中心，跨度越大 zoom 越小，
     // 让所有节点落在画面中央且不被裁切。
@@ -293,8 +308,17 @@
         roam: false,
         zoom: geoZoom,
         center: geoCenter,
-        layoutCenter: ['50%', '50%'],
-        layoutSize: currentMap === 'china' ? '92%' : '90%',
+        // 全国视图把地图**下移**（layoutCenter 的 y 58% 而非 50%）并放大到
+        // 96%：china.json 的 bounding box 含南海诸岛，整体中心被拉偏下，
+        // 按 50%/92% 布局时**北方陆地（黑龙江/漠河）会被容器顶部裁掉**，
+        // 而底部的南海诸岛又占掉三成高度。下移 + 放大后，漠河完整露出
+        // （实测 y≈16px），台湾/海南亦完整，代价是南海最南端被容器底部
+        // 遮住约 70px —— 那部分本就是海洋，符合"陆地完整优先"的取舍。
+        // 放大本身会让地图以 layoutCenter 为中心向上下两端扩张、漠河反而
+        // 更靠上，所以必须"下移"与"放大"配对调，不能只改一个。
+        // 省份下钻视图的 bbox 不含南海，保持居中。
+        layoutCenter: currentMap === 'china' ? ['50%', '58%'] : ['50%', '50%'],
+        layoutSize: currentMap === 'china' ? '96%' : '90%',
         label: { show: false },
         itemStyle: {
           areaColor: 'rgba(0, 60, 120, 0.35)',
