@@ -103,20 +103,34 @@ Q_SEC_SYN_RETRANS = "sum(rate(node_netstat_TcpExt_TCPSynRetrans[5m]))"
 # 集群聚合用 `by(cluster)`，节点级过滤用 `{instance="..."}` 或 `{cluster="..."}`。
 
 
-def q_cluster_cpu_usage(cluster_id: str) -> str:
-    """集群 CPU 平均使用率（1m 窗口，0~1）。
+def _cpu_usage_expr(selector: str, group_by: str) -> str:
+    """按给定分组计算 CPU 使用率的 PromQL（值域 [0, 1]）。
 
-    `node_cpu_seconds_total` 是全核心累加值，idle 的 rate 取值域为 [0, 核心数]，
-    必须除以 node_cpu_cores 归一化回 [0,1] 后再做 1-x。
-    除法两侧标签集不同：rate() 只去掉 __name__，仍保留 mode 标签，
-    而 node_cpu_cores 没有 mode，所以必须写 ignoring(mode) 否则匹配为空。
+    公式：clamp(1 - rate(idle) / sum(rate(all modes)), 0, 1)，窗口 [1m]。
+
+    **为什么分母是「全模式 rate 之和」而不是固定核数 `node_cpu_cores`**：
+    虚拟机/动态节拍内核的 `/proc/stat` 存在单周期记账漏记/补记（jiffies fold）——
+    实测 15s 内 48 核机器的 idle 增量一度达 770.76 核·秒（折合 51.38 核，超出物理核数），
+    另一时刻 32 核机器全模式合计仅累加 232 核·秒（应为 ~480 核·秒），相邻周期又对冲恢复。
+    用固定核数做分母时，共模的记账突跳会把「1 - idle/cores」推成负值（实测 -2%~-3.7%），
+    漏记区间还会虚报 70%~81% 的假性 CPU 尖刺。改用同一窗口的全模式速率之和作分母后，
+    共模缩放抵消（分子分母同步增减，比值仍落在 [0,1]）；外层再 clamp 兜底极端情况。
+    `iowait` 计入分母（忙碌），与 top / node_exporter 口径一致。
     """
-    return (
-        f'avg by(cluster) (1 - ('
-        f'rate(node_cpu_seconds_total{{cluster="{cluster_id}",mode="idle"}}[1m])'
-        f' / ignoring(mode) node_cpu_cores{{cluster="{cluster_id}"}}'
-        f'))'
-    )
+    idle = f'sum by ({group_by}) (rate(node_cpu_seconds_total{{{selector},mode="idle"}}[1m]))'
+    total = f'sum by ({group_by}) (rate(node_cpu_seconds_total{{{selector}}}[1m]))'
+    return f'clamp(1 - ({idle} / on({group_by}) {total}), 0, 1)'
+
+
+def q_cluster_cpu_usage(cluster_id: str) -> str:
+    """集群 CPU 平均使用率（各节点使用率的均值，0~1，1m 窗口）。"""
+    expr = _cpu_usage_expr(f'cluster="{cluster_id}"', "cluster, instance")
+    return f"avg by (cluster) ({expr})"
+
+def q_cluster_nodes_cpu_usage(cluster_id: str) -> str:
+    """集群内每个节点各自的 CPU 使用率（标签含 cluster、instance，值域 0~1）。"""
+    return _cpu_usage_expr(f'cluster="{cluster_id}"', "cluster, instance")
+
 
 def q_cluster_mem_usage(cluster_id: str) -> str:
     """集群内存使用率：1 - MemAvailable / MemTotal。"""
@@ -160,22 +174,8 @@ def q_node_disk_size(instance: str) -> str:
 
 
 def q_node_cpu_usage(instance: str) -> str:
-    """单节点 CPU 平均使用率（1m 窗口，0~1）。
-
-    标准 CPU 利用率公式：CPU% = 1 - idle%。iowait 不应单独扣除——
-    iowait 表示 CPU 在等待 I/O 完成，但仍然消耗了 CPU 时间片，应算作"忙碌"。
-    这与 `top` / `node_exporter` 的算法一致。
-
-    `node_cpu_seconds_total` 已聚合全部核心，idle 的 rate 取值域是 [0, 核心数]，
-    需除以 node_cpu_cores 归一化，否则 1 - rate 会得到负值。
-    ignoring(mode) 不可省：rate() 保留 mode 标签，两侧标签集需显式忽略后匹配。
-    """
-    return (
-        f'1 - ('
-        f'rate(node_cpu_seconds_total{{instance="{instance}",mode="idle"}}[1m])'
-        f' / ignoring(mode) node_cpu_cores{{instance="{instance}"}}'
-        f')'
-    )
+    """单节点 CPU 平均使用率（0~1，1m 窗口；口径见 _cpu_usage_expr）。"""
+    return _cpu_usage_expr(f'instance="{instance}"', 'instance')
 
 def q_node_load1(instance: str) -> str:
     return f'node_load1{{instance="{instance}"}}'

@@ -8,6 +8,7 @@
 from __future__ import annotations
 
 import asyncio
+import math
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -67,6 +68,7 @@ from app.prometheus.queries import (
     q_cluster_max_temp,
     q_cluster_mem_total,
     q_cluster_mem_usage,
+    q_cluster_nodes_cpu_usage,
     q_cluster_npu_count,
     q_cluster_npu_flops_peak,
     q_cluster_npu_util,
@@ -156,7 +158,11 @@ def _scalar(result: list[dict[str, Any]]) -> float | None:
         return None
     try:
         value = result[0].get("value", [None, None])[1]
-        return float(value) if value is not None else None
+        if value is None:
+            return None
+        fval = float(value)
+        # PromQL 除零可能返回 NaN/Inf：非有限值一律视为无数据，避免 JSON 序列化 NaN 报 500
+        return fval if math.isfinite(fval) else None
     except (KeyError, TypeError, ValueError):
         return None
 
@@ -1043,11 +1049,7 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
     # 并发查询：本集群聚合 + 按 instance 分组的逐节点指标（固定 ~30 条 PromQL，
     # 不随集群节点数线性膨胀，避免 N 节点 × 20 条查询把 Prometheus 打满）。
     grouped_specs: list[tuple[str, str]] = [
-        ("cpu", (
-            f'avg by (instance) (1 - ('
-            f'rate(node_cpu_seconds_total{{cluster="{cluster_id}",mode="idle"}}[1m])'
-            f' / ignoring(mode) node_cpu_cores{{cluster="{cluster_id}"}}))'
-        )),
+        ("cpu", q_cluster_nodes_cpu_usage(cluster_id)),
         ("load1", f'node_load1{{cluster="{cluster_id}"}}'),
         ("load5", f'node_load5{{cluster="{cluster_id}"}}'),
         ("mem_total", f'node_memory_MemTotal_bytes{{cluster="{cluster_id}"}}'),

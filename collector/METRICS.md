@@ -83,10 +83,13 @@ ARM 板子**读不到任何硬件频率**：没有 cpufreq、`/proc/cpuinfo` 没
 **口径提示**
 
 - `node_cpu_seconds_total` 的值**已经是秒**：内核 `/proc/stat` 给的是 jiffies
-  （USER_HZ = 100），采集器已 `/100`。算使用率时：
-  `1 - rate(node_cpu_seconds_total{mode="idle"}[1m]) / ignoring(mode) node_cpu_cores`，
-  **必须除以核数**（idle 的 rate 取值域是 [0, 核数]），且两侧标签集不同，
-  `ignoring(mode)` 不能省。
+  （USER_HZ = 100），采集器已 `/100`。backen 计算 CPU 使用率用：
+  `clamp(1 - sum by (...) (rate(node_cpu_seconds_total{...,mode="idle"}[1m])) / on(...) sum by (...) (rate(node_cpu_seconds_total{...}[1m])), 0, 1)`。
+  **分母用同一窗口「所有 mode 的 rate 之和」，不要用固定核数 `node_cpu_cores`**：
+  虚拟机/动态节拍内核的 `/proc/stat` 存在单周期记账漏记/补记（实测 idle 增量曾在一两个 15s
+  间隔内超过物理核数上限、随后又出现等量回落），用固定核数做分母会出现负 CPU（-1%~-3.7%）
+  或虚高尖刺（漏记区间误报 70%+）；用全模式速率和做分母后共模缩放抵消，比例仍落在 [0,1]，
+  外层 `clamp` 只是兜底。
 - `iowait` **不单独扣除**——它表示 CPU 在等 I/O，但仍然消耗了时间片，算「忙碌」。
   这与 `top` / node_exporter 一致。
 - `node_cpu_flops_peak` = 物理核数 × 频率(Hz) × 每核每周期 FLOP 数。
@@ -392,7 +395,7 @@ gpu/UUID/modelName/pci_bus_id），跨族相加要写 `on(instance) group_left()
 
 | backen 用途 | 指标 |
 |-------------|------|
-| 集群/主机 CPU 使用率 | `node_cpu_seconds_total` + `node_cpu_cores`（须 `ignoring(mode)`） |
+| 集群/主机 CPU 使用率 | `node_cpu_seconds_total`（`rate(idle[1m])` ÷ 同窗口全 mode `rate` 之和，`clamp(0,1)`，不除以 `node_cpu_cores`） |
 | 内存使用率 | `node_memory_MemAvailable_bytes` / `node_memory_MemTotal_bytes` |
 | 负载 | `node_load1` |
 | 磁盘 IO 速率 | `node_disk_read_bytes_total` + `node_disk_written_bytes_total`（`rate()`） |
