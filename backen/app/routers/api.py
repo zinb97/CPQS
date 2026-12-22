@@ -189,6 +189,49 @@ def _round(value: float | None, digits: int) -> float | None:
     return round(value, digits) if value is not None else None
 
 
+def _scalar_map(result: Any, label: str) -> dict[str, float]:
+    """把 `by(<label>)` 聚合后的结果转成 {标签值: 数值}，失败/空返回 {}。"""
+    out: dict[str, float] = {}
+    if not isinstance(result, list):
+        return out
+    for r in result:
+        if not isinstance(r, dict):
+            continue
+        key = (r.get("metric") or {}).get(label)
+        val = _scalar([r])
+        if key and val is not None:
+            out[key] = val
+    return out
+
+
+def _flops_by_instance(result: Any) -> dict[str, dict[str, float]]:
+    """`sum by (instance, precision)` 结果 → {instance: {precision: FLOPS}}。"""
+    out: dict[str, dict[str, float]] = {}
+    if not isinstance(result, list):
+        return out
+    for r in result:
+        if not isinstance(r, dict):
+            continue
+        m = r.get("metric") or {}
+        inst, prec = m.get("instance"), m.get("precision")
+        val = _scalar([r])
+        if inst and prec and val is not None:
+            out.setdefault(inst, {})[prec] = out.setdefault(inst, {}).get(prec, 0.0) + val
+    return out
+
+
+def _system_type_map(result: Any) -> dict[str, str]:
+    """`node_system_type` 查询结果 → {instance: type}。"""
+    out: dict[str, str] = {}
+    if not isinstance(result, list):
+        return out
+    for r in result:
+        m = (r or {}).get("metric") or {}
+        if m.get("instance") and m.get("type"):
+            out[m["instance"]] = str(m["type"])
+    return out
+
+
 def _round_pct(value: float | None) -> float | None:
     """百分比（0~1 → 0~100，保留 1 位小数）。None 透传。"""
     return round(value * 100, 1) if value is not None else None
@@ -854,32 +897,67 @@ async def clusters(request: Request) -> JSONResponse:
 
     # 并发拉取每个集群的聚合指标（无集群则跳过）
     cids = list(cluster_meta.keys())
-    prom_results = await asyncio.gather(
-        *(
-            asyncio.gather(
-                _safe_query(request, q_cluster_cpu_usage(cid)),
-                _safe_query(request, q_cluster_mem_usage(cid)),
-                _safe_query(request, q_cluster_load(cid)),
-                _safe_query(request, q_cluster_cpu_cores(cid)),
-                _safe_query(request, q_cluster_mem_total(cid)),
-                _safe_query(request, q_cluster_max_temp(cid)),
-                _safe_query(request, q_cluster_gpu_count(cid)),
-                _safe_query(request, q_cluster_gpu_util(cid)),
-                _safe_query(request, q_cluster_gpu_temp(cid)),
-                return_exceptions=True,
-            )
-            for cid in cids
+    extra_prom, prom_results = await asyncio.gather(
+        asyncio.gather(
+            _safe_query(request, "count by (cluster, type) (node_system_type)"),
+            _safe_query(request, "count by (cluster) (node_npu_info)"),
+            _safe_query(request, 'sum by (cluster) (node_npu_flops_peak{precision="int8"})'),
+            return_exceptions=True,
         ),
-        return_exceptions=True,
+        asyncio.gather(
+            *(
+                asyncio.gather(
+                    _safe_query(request, q_cluster_cpu_usage(cid)),
+                    _safe_query(request, q_cluster_mem_usage(cid)),
+                    _safe_query(request, q_cluster_load(cid)),
+                    _safe_query(request, q_cluster_cpu_cores(cid)),
+                    _safe_query(request, q_cluster_mem_total(cid)),
+                    _safe_query(request, q_cluster_max_temp(cid)),
+                    _safe_query(request, q_cluster_gpu_count(cid)),
+                    _safe_query(request, q_cluster_gpu_util(cid)),
+                    _safe_query(request, q_cluster_gpu_temp(cid)),
+                    _safe_query(request, q_cluster_npu_util(cid)),
+                    return_exceptions=True,
+                )
+                for cid in cids
+            ),
+            return_exceptions=True,
+        ),
     )
+
+    type_rows, npu_cnt_rows, npu_tops_rows = (
+        extra_prom if isinstance(extra_prom, list) and len(extra_prom) == 3 else ([], [], [])
+    )
+    host_types_by_cluster: dict[str, dict[str, int]] = {}
+    if isinstance(type_rows, list):
+        for r in type_rows:
+            if not isinstance(r, dict):
+                continue
+            m = r.get("metric") or {}
+            cid, tp, val = m.get("cluster"), m.get("type"), _scalar([r])
+            if cid and tp and val is not None:
+                d = host_types_by_cluster.setdefault(cid, {"physical": 0, "virtual": 0, "board": 0})
+                if tp in d:
+                    d[tp] = int(val)
+    npu_cnt_by_cluster = {
+        cid: val for cid, val in (
+            ((r.get("metric") or {}).get("cluster"), _scalar([r]))
+            for r in (npu_cnt_rows if isinstance(npu_cnt_rows, list) else [])
+            if isinstance(r, dict)
+        ) if cid and val is not None
+    }
+    npu_tops_by_cluster = {
+        cid: val for cid, val in (
+            ((r.get("metric") or {}).get("cluster"), _scalar([r]))
+            for r in (npu_tops_rows if isinstance(npu_tops_rows, list) else [])
+            if isinstance(r, dict)
+        ) if cid and val is not None
+    }
 
     items: list[dict[str, Any]] = []
     cluster_flops = await _cluster_flops(request)
-    for cid, meta in cluster_meta.items():
-        try:
-            row = prom_results[cids.index(cid)]
-        except (ValueError, IndexError):
-            row = None
+    for idx, (cid, meta) in enumerate(cluster_meta.items()):
+        row = prom_results[idx] if idx < len(prom_results) else None
         total = total_by_cluster.get(cid, 0)
         online = online_by_cluster.get(cid, 0)
         if total == 0 and not node_targets:
@@ -902,6 +980,7 @@ async def clusters(request: Request) -> JSONResponse:
         gpu_count = _first_scalar(row, 6)
         gpu_util = _first_scalar(row, 7)
         gpu_temp = _first_scalar(row, 8)
+        npu_util = _first_scalar(row, 9)
 
         items.append({
             "id": cid,
@@ -922,6 +1001,12 @@ async def clusters(request: Request) -> JSONResponse:
             "gpu_count": int(gpu_count) if gpu_count is not None else 0,
             "gpu_util": _round(gpu_util, 1),
             "gpu_max_temp_c": _round(gpu_temp, 1),
+            "host_types": host_types_by_cluster.get(cid, {"physical": 0, "virtual": 0, "board": 0}),
+            "npu": {
+                "count": int(npu_cnt_by_cluster[cid]) if cid in npu_cnt_by_cluster else 0,
+                "aicore_util": _round(npu_util, 1),
+                "flops_int8": npu_tops_by_cluster.get(cid),
+            },
             "flops_peak": _sum_flops([cluster_flops.get(cid, {}).get("cpu", {}),
                                       cluster_flops.get(cid, {}).get("gpu", {})]),
         })
@@ -955,119 +1040,128 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
     # 主机名：端口映射下同 IP 多台服务器，界面靠它区分（instance 只显示 IP 会重复）
     hostnames = await _node_hostnames(request, [n["instance"] for n in cluster_nodes])
 
-    # 并发查询：本集群聚合 + 每节点 6 个指标
-    agg_results = await asyncio.gather(
-        _safe_query(request, q_cluster_cpu_usage(cluster_id)),
-        _safe_query(request, q_cluster_mem_usage(cluster_id)),
-        _safe_query(request, q_cluster_load(cluster_id)),
-        _safe_query(request, q_cluster_cpu_cores(cluster_id)),
-        _safe_query(request, q_cluster_mem_total(cluster_id)),
-        _safe_query(request, q_cluster_max_temp(cluster_id)),
-        _safe_query(request, q_cluster_gpu_count(cluster_id)),
-        _safe_query(request, q_cluster_gpu_util(cluster_id)),
-        _safe_query(request, q_cluster_gpu_temp(cluster_id)),
-        _safe_query(request, q_cluster_npu_count(cluster_id)),
-        _safe_query(request, q_cluster_npu_util(cluster_id)),
-        _safe_query(request, q_cluster_npu_flops_peak(cluster_id, "int8")),
-        _safe_query(request, q_cluster_npu_flops_peak(cluster_id, "fp16")),
+    # 并发查询：本集群聚合 + 按 instance 分组的逐节点指标（固定 ~30 条 PromQL，
+    # 不随集群节点数线性膨胀，避免 N 节点 × 20 条查询把 Prometheus 打满）。
+    grouped_specs: list[tuple[str, str]] = [
+        ("cpu", (
+            f'avg by (instance) (1 - ('
+            f'rate(node_cpu_seconds_total{{cluster="{cluster_id}",mode="idle"}}[1m])'
+            f' / ignoring(mode) node_cpu_cores{{cluster="{cluster_id}"}}))'
+        )),
+        ("load1", f'node_load1{{cluster="{cluster_id}"}}'),
+        ("load5", f'node_load5{{cluster="{cluster_id}"}}'),
+        ("mem_total", f'node_memory_MemTotal_bytes{{cluster="{cluster_id}"}}'),
+        ("mem_avail", f'node_memory_MemAvailable_bytes{{cluster="{cluster_id}"}}'),
+        ("max_temp", f'max by (instance) (node_thermal_zone_temp{{cluster="{cluster_id}"}})'),
+        ("procs", f'node_procs_running{{cluster="{cluster_id}"}}'),
+        ("gpu_count", f'count by (instance) (DCGM_FI_DEV_GPU_UTIL{{cluster="{cluster_id}"}})'),
+        ("gpu_util", f'avg by (instance) (DCGM_FI_DEV_GPU_UTIL{{cluster="{cluster_id}"}})'),
+        ("gpu_temp", f'max by (instance) (DCGM_FI_DEV_GPU_TEMP{{cluster="{cluster_id}"}})'),
+        ("gpu_mem", f'sum by (instance) (DCGM_FI_DEV_FB_USED{{cluster="{cluster_id}"}})'),
+        ("npu_count", f'count by (instance) (node_npu_info{{cluster="{cluster_id}"}})'),
+        ("npu_util", f'avg by (instance) (node_npu_aicore_utilization_percent{{cluster="{cluster_id}"}})'),
+        ("npu_temp", f'avg by (instance) (node_npu_temperature_celsius{{cluster="{cluster_id}"}})'),
+        ("system_type", f'node_system_type{{cluster="{cluster_id}"}}'),
+        ("cpu_flops", f'sum by (instance, precision) (node_cpu_flops_peak{{cluster="{cluster_id}"}})'),
+        ("gpu_flops", f'sum by (instance, precision) (node_gpu_flops_peak{{cluster="{cluster_id}"}})'),
+        ("npu_flops", f'sum by (instance, precision) (node_npu_flops_peak{{cluster="{cluster_id}"}})'),
+    ]
+    agg_queries = [
+        q_cluster_cpu_usage(cluster_id),
+        q_cluster_mem_usage(cluster_id),
+        q_cluster_load(cluster_id),
+        q_cluster_cpu_cores(cluster_id),
+        q_cluster_mem_total(cluster_id),
+        q_cluster_max_temp(cluster_id),
+        q_cluster_gpu_count(cluster_id),
+        q_cluster_gpu_util(cluster_id),
+        q_cluster_gpu_temp(cluster_id),
+        q_cluster_npu_count(cluster_id),
+        q_cluster_npu_util(cluster_id),
+        q_cluster_npu_flops_peak(cluster_id, "int8"),
+        q_cluster_npu_flops_peak(cluster_id, "fp16"),
+    ]
+    all_results = await asyncio.gather(
+        *(_safe_query(request, p) for p in agg_queries),
+        *(_safe_query(request, p) for _, p in grouped_specs),
         return_exceptions=True,
     )
-
-    # 每节点指标：10 个 PromQL × N 节点 → asyncio.gather 二维并发
-    node_query_jobs = []
-    for n in cluster_nodes:
-        inst = n["instance"]
-        if not inst:
-            node_query_jobs.append(asyncio.gather(*(asyncio.sleep(0) for _ in range(14)), return_exceptions=True))
-            continue
-        node_query_jobs.append(asyncio.gather(
-            _safe_query(request, q_node_cpu_usage(inst)),
-            _safe_query(request, q_node_load1(inst)),
-            _safe_query(request, q_node_mem_total(inst)),
-            _safe_query(request, q_node_mem_avail(inst)),
-            _safe_query(request, q_node_max_temp(inst)),
-            _safe_query(request, q_node_procs_running(inst)),
-            _safe_query(request, q_node_gpu_count(inst)),
-            _safe_query(request, q_node_gpu_util(inst)),
-            _safe_query(request, q_node_gpu_temp(inst)),
-            _safe_query(request, q_node_gpu_mem_used(inst)),
-            # 昇腾 NPU（没有 NPU 的节点这些返回空列表）
-            _safe_query(request, q_node_npu_count(inst)),
-            _safe_query(request, f'node_npu_aicore_utilization_percent{{instance="{inst}"}}'),
-            _safe_query(request, f'node_npu_temperature_celsius{{instance="{inst}"}}'),
-            # 主机类型（虚拟机 / 开发板 / 物理机）
-            _safe_query(request, q_node_system_type(inst)),
-            return_exceptions=True,
-        ))
-    per_node_results = await asyncio.gather(*node_query_jobs, return_exceptions=True)
-    # 每节点算力：3 精度 × CPU/GPU 共 6 条，与上面的 10 条并发发起。
-    # 按 instance 建索引而非用迭代器：上面 node_query_jobs 对缺 instance 的节点
-    # 也占位，迭代器下标会与 cluster_nodes 错位。
-    per_node_flops = dict(zip(
-        [n["instance"] for n in cluster_nodes if n["instance"]],
-        await asyncio.gather(*(_node_flops(request, n["instance"])
-                               for n in cluster_nodes if n["instance"])),
-    ))
-    # 每节点 NPU 峰值算力（int8/TOPS 与 fp16/FLOPS 分开，不与 CPU/GPU 相加）
-    per_node_npu_flops = dict(zip(
-        [n["instance"] for n in cluster_nodes if n["instance"]],
-        await asyncio.gather(*(_node_npu_flops(request, n["instance"])
-                               for n in cluster_nodes if n["instance"])),
-    ))
+    agg_results = all_results[:len(agg_queries)]
+    g_res = all_results[len(agg_queries):]
+    g: dict[str, Any] = {
+        key: (g_res[i] if isinstance(g_res[i], list) else [])
+        for i, (key, _) in enumerate(grouped_specs)
+    }
+    by_inst = {
+        key: _scalar_map(g[key], "instance")
+        for key in ("cpu", "load1", "load5", "mem_total", "mem_avail", "max_temp",
+                    "procs", "gpu_count", "gpu_util", "gpu_temp", "gpu_mem",
+                    "npu_count", "npu_util", "npu_temp")
+    }
+    inst_types = _system_type_map(g["system_type"])
+    cpu_flops_map = _flops_by_instance(g["cpu_flops"])
+    gpu_flops_map = _flops_by_instance(g["gpu_flops"])
+    npu_flops_map = _flops_by_instance(g["npu_flops"])
 
     nodes_out: list[dict[str, Any]] = []
     online = total = 0
-    # 集群峰值算力由逐节点累加而来，不再单独发 sum by(cluster)：
-    # 少 6 次查询，且与下方节点表口径天然一致（不会出现表里加总与卡片对不上）。
+    host_types: dict[str, int] = {"physical": 0, "virtual": 0, "board": 0}
+    # 集群峰值算力由逐节点累加而来，与下方节点表口径天然一致。
     cluster_cpu_peak: list[dict[str, float]] = []
     cluster_gpu_peak: list[dict[str, float]] = []
-    for n, nr in zip(cluster_nodes, per_node_results):
+    for n in cluster_nodes:
+        inst = n["instance"]
         if n["health"] == "up":
             online += 1
         total += 1
-        cpu = _first_scalar(nr, 0)
-        load1 = _first_scalar(nr, 1)
-        mem_total = _first_scalar(nr, 2)
-        mem_avail = _first_scalar(nr, 3)
-        max_temp = _first_scalar(nr, 4)
-        procs = _first_scalar(nr, 5)
-        gpu_count = _first_scalar(nr, 6)
-        gpu_util = _first_scalar(nr, 7)
-        gpu_temp = _first_scalar(nr, 8)
-        gpu_mem_used = _first_scalar(nr, 9)
-        npu_count = _first_scalar(nr, 10)
-        npu_util = _first_scalar(nr, 11)
-        npu_temp = _first_scalar(nr, 12)
-        node_type = _type_label(nr[13]) if len(nr) > 13 else ""
+        cpu = by_inst["cpu"].get(inst)
+        load1 = by_inst["load1"].get(inst)
+        load5 = by_inst["load5"].get(inst)
+        mem_total = by_inst["mem_total"].get(inst)
+        mem_avail = by_inst["mem_avail"].get(inst)
+        max_temp = by_inst["max_temp"].get(inst)
+        procs = by_inst["procs"].get(inst)
+        gpu_count_v = by_inst["gpu_count"].get(inst)
+        gpu_util = by_inst["gpu_util"].get(inst)
+        gpu_temp = by_inst["gpu_temp"].get(inst)
+        gpu_mem_used = by_inst["gpu_mem"].get(inst)
+        npu_count_v = by_inst["npu_count"].get(inst)
+        npu_util = by_inst["npu_util"].get(inst)
+        npu_temp = by_inst["npu_temp"].get(inst)
+        node_type = inst_types.get(inst, "")
+        if node_type in host_types:
+            host_types[node_type] += 1
         mem_usage = (
-            (mem_total - mem_avail) / mem_total if (mem_total and mem_avail is not None and mem_total > 0) else None
+            (mem_total - mem_avail) / mem_total
+            if (mem_total and mem_avail is not None and mem_total > 0) else None
         )
-        nf = per_node_flops.get(n["instance"], {"cpu": {}, "gpu": {}})
-        cluster_cpu_peak.append(nf["cpu"])
-        cluster_gpu_peak.append(nf["gpu"])
+        nf_cpu = cpu_flops_map.get(inst, {})
+        nf_gpu = gpu_flops_map.get(inst, {})
+        cluster_cpu_peak.append(nf_cpu)
+        cluster_gpu_peak.append(nf_gpu)
 
         n_out = dict(n)
         n_out.update({
-            "hostname": hostnames.get(n["instance"], ""),
+            "hostname": hostnames.get(inst, ""),
             "cpu_usage": _round_pct(cpu),
             "load1": _round(load1, 2),
+            "load5": _round(load5, 2),
             "mem_total_bytes": int(mem_total) if mem_total is not None else None,
             "mem_used_bytes": int(mem_total - mem_avail) if (mem_total is not None and mem_avail is not None) else None,
             "mem_usage": _round_pct(mem_usage),
             "max_temp_c": _round(max_temp, 1),
             "procs_running": int(procs) if procs is not None else None,
-            "gpu_count": int(gpu_count) if gpu_count is not None else 0,
+            "gpu_count": int(gpu_count_v) if gpu_count_v is not None else 0,
             "gpu_util": _round(gpu_util, 1),
             "gpu_max_temp_c": _round(gpu_temp, 1),
             "gpu_mem_used_mib": _round(gpu_mem_used, 0),
-            "flops_peak": _sum_flops([nf["cpu"], nf["gpu"]]),
+            "flops_peak": _sum_flops([nf_cpu, nf_gpu]),
             "npu": {
-                "count": int(npu_count) if npu_count is not None else 0,
+                "count": int(npu_count_v) if npu_count_v is not None else 0,
                 "aicore_util": _round(npu_util, 1),
                 "temp_c": _round(npu_temp, 1),
-                "flops_peak": (per_node_npu_flops.get(n["instance"]) or {}),
+                "flops_peak": npu_flops_map.get(inst, {}),
             },
-            # 主机类型：virtual（虚拟机）/ board（开发板）/ physical（物理机）
             "system_type": node_type,
         })
         nodes_out.append(n_out)
@@ -1101,6 +1195,7 @@ async def cluster_detail(cluster_id: str, request: Request) -> JSONResponse:
         "gpu_util": _round(_agg(7), 1),
         "gpu_max_temp_c": _round(_agg(8), 1),
         "flops_peak": _sum_flops(cluster_cpu_peak + cluster_gpu_peak),
+        "host_types": host_types,
         # 昇腾 NPU 聚合（int8 单位 TOPS/s，与 fp16 的 FLOPS/s 分开给出）
         "npu": {
             "count": int(_agg(9)) if _agg(9) is not None else 0,
@@ -1158,14 +1253,25 @@ async def host_timeseries(instance: str, request: Request, window: str = "30m") 
             f' / node_memory_MemTotal_bytes{{instance="{instance}"}}'
         ),                                                                          "last"),
         ("load1",          q_node_load1(instance),            "last"),
+        ("load5",          f'node_load5{{instance="{instance}"}}', "last"),
+        ("load15",         f'node_load15{{instance="{instance}"}}', "last"),
         ("max_temp_c",     q_node_max_temp(instance),         "max"),
         ("procs_running",  q_node_procs_running(instance),    "last"),
         ("disk_io",        q_node_disk_total(instance),       "sum"),
+        ("disk_read",      f'sum(rate(node_disk_read_bytes_total{{instance="{instance}"}}[5m]))', "last"),
+        ("disk_write",     f'sum(rate(node_disk_written_bytes_total{{instance="{instance}"}}[5m]))', "last"),
         ("net_rx",         q_node_network_rx(instance),       "sum"),
         ("net_tx",         q_node_network_tx(instance),       "sum"),
         ("gpu_util",       q_node_gpu_util(instance),         "avg"),
         ("gpu_max_temp_c", q_node_gpu_temp(instance),         "max"),
         ("gpu_mem_used",   q_node_gpu_mem_used(instance),     "sum"),
+        ("gpu_power_w",    f'sum(DCGM_FI_DEV_POWER_USAGE{{instance="{instance}"}}) / 1000', "last"),
+        # 昇腾 NPU 时序（无 NPU 主机返回空序列，前端按 NPU 能力决定是否渲染）
+        ("npu_aicore_util", f'avg(node_npu_aicore_utilization_percent{{instance="{instance}"}})', "last"),
+        ("npu_aicpu_util",  f'avg(node_npu_aicpu_utilization_percent{{instance="{instance}"}})', "last"),
+        ("npu_mem_util",    f'avg(node_npu_memory_utilization_percent{{instance="{instance}"}})', "last"),
+        ("npu_temp_c",      f'avg(node_npu_temperature_celsius{{instance="{instance}"}})', "last"),
+        ("npu_power_w",     f'avg(node_npu_power_watts{{instance="{instance}"}})', "last"),
     ]
 
     raw = await asyncio.gather(
@@ -1358,6 +1464,141 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         request, [h["instance"] for h in cluster_host_rows]
     )
 
+    # 扩展明细查询（load5/15、内存构成、Swap、文件系统、网卡速率、温度区、逐卡 GPU）
+    fs_filter = 'fstype!~"tmpfs|devtmpfs|overlay|squashfs|ramfs|proc|sysfs|cgroup.*|autofs|fuse.*|hugetlbfs|mqueue|debugfs|tracefs|securityfs|bpf|pstore|configfs|fusectl|binfmt_misc|efivarfs"'
+    extra = await asyncio.gather(
+        _safe_query(request, f'node_load5{{instance="{instance}"}}'),
+        _safe_query(request, f'node_load15{{instance="{instance}"}}'),
+        _safe_query(request, f'node_procs_blocked{{instance="{instance}"}}'),
+        _safe_query(request, f'node_memory_MemFree_bytes{{instance="{instance}"}}'),
+        _safe_query(request, f'node_memory_SwapTotal_bytes{{instance="{instance}"}}'),
+        _safe_query(request, f'node_memory_SwapFree_bytes{{instance="{instance}"}}'),
+        _safe_query(request, f'node_filesystem_size_bytes{{instance="{instance}",{fs_filter}}}'),
+        _safe_query(request, f'node_filesystem_avail_bytes{{instance="{instance}",{fs_filter}}}'),
+        _safe_query(request, f'sum by (interface) (rate(node_network_receive_bytes_total{{instance="{instance}"}}[5m]))'),
+        _safe_query(request, f'sum by (interface) (rate(node_network_transmit_bytes_total{{instance="{instance}"}}[5m]))'),
+        _safe_query(request, f'node_thermal_zone_temp{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_GPU_UTIL{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_GPU_TEMP{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_FB_USED{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_FB_FREE{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_POWER_USAGE{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_SM_CLOCK{{instance="{instance}"}}'),
+        _safe_query(request, f'DCGM_FI_DEV_MEM_CLOCK{{instance="{instance}"}}'),
+        return_exceptions=True,
+    )
+
+    def _ex_scalar(i: int) -> float | None:
+        r = extra[i]
+        return _scalar(r) if isinstance(r, list) else None
+
+    def _ex_list(i: int) -> list[dict[str, Any]]:
+        r = extra[i]
+        return [x for x in r if isinstance(x, dict)] if isinstance(r, list) else []
+
+    # 文件系统：按 mountpoint 合并 size / avail；磁盘总量按唯一块设备去重累加，
+    # 避免同一块设备上的绑定挂载被重复计入。
+    fs_size_by_mp: dict[str, tuple[float, dict[str, str]]] = {}
+    for r in _ex_list(6):
+        m = r.get("metric") or {}
+        mp = m.get("mountpoint") or ""
+        sz = _scalar([r])
+        if mp and sz is not None and sz > 0:
+            fs_size_by_mp[mp] = (sz, m)
+    fs_avail_by_mp: dict[str, float] = {}
+    for r in _ex_list(7):
+        m = r.get("metric") or {}
+        mp = m.get("mountpoint") or ""
+        av = _scalar([r])
+        if mp and av is not None:
+            fs_avail_by_mp[mp] = av
+    filesystems: list[dict[str, Any]] = []
+    for mp in sorted(fs_size_by_mp.keys()):
+        sz, m = fs_size_by_mp[mp]
+        av = fs_avail_by_mp.get(mp)
+        used = (sz - av) if av is not None else None
+        filesystems.append({
+            "mountpoint": mp,
+            "device": m.get("device") or "",
+            "fstype": m.get("fstype") or "",
+            "size_bytes": int(sz),
+            "avail_bytes": int(av) if av is not None else None,
+            "used_bytes": int(used) if used is not None else None,
+            "used_pct": _round_pct(used / sz) if (used is not None and sz > 0) else None,
+        })
+    # 唯一块设备容量（真实磁盘总空间，不重复计同一设备的多个挂载点）
+    dev_seen: dict[str, tuple[float, float]] = {}
+    for mp, (sz, m) in fs_size_by_mp.items():
+        dev = m.get("device") or mp
+        av = fs_avail_by_mp.get(mp)
+        prev = dev_seen.get(dev)
+        if prev is None or sz > prev[0]:
+            dev_seen[dev] = (sz, av if av is not None else (prev[1] if prev else 0.0))
+    disk_total_v = sum(s for s, _ in dev_seen.values()) if dev_seen else None
+    disk_avail_v = sum(a for _, a in dev_seen.values()) if dev_seen else None
+    disk_used_v = (disk_total_v - disk_avail_v) if (disk_total_v is not None and disk_avail_v is not None) else None
+
+    # 网卡速率：按 interface 合并 rx / tx
+    rx_map = _scalar_map(extra[8] if isinstance(extra[8], list) else [], "interface")
+    tx_map = _scalar_map(extra[9] if isinstance(extra[9], list) else [], "interface")
+    interfaces = [
+        {"interface": k, "rx_bps": _round(rx_map.get(k), 1), "tx_bps": _round(tx_map.get(k), 1)}
+        for k in sorted(set(rx_map) | set(tx_map),
+                        key=lambda k: -(rx_map.get(k, 0) + tx_map.get(k, 0)))
+    ][:12]
+
+    # 温度分区明细
+    thermal_zones = []
+    for r in _ex_list(10):
+        m = r.get("metric") or {}
+        t = _scalar([r])
+        thermal_zones.append({
+            "zone": m.get("zone", ""),
+            "type": m.get("type", ""),
+            "temp_c": _round(t, 1),
+        })
+    thermal_zones.sort(key=lambda z: z["temp_c"] if z["temp_c"] is not None else -1, reverse=True)
+
+    # 逐卡 GPU 明细：按标签 gpu（卡序号）合并 DCGM 指标
+    dcgm_keys = ("util", "temp", "used", "free", "power", "sm", "memclk")
+    dcgm_maps: dict[str, dict[str, tuple[str, float]]] = {k: {} for k in dcgm_keys}
+    model_by_gpu: dict[str, str] = {}
+    for key, idx in zip(dcgm_keys, (11, 12, 13, 14, 15, 16, 17)):
+        for r in _ex_list(idx):
+            m = r.get("metric") or {}
+            gkey = m.get("gpu")
+            v = _scalar([r])
+            if gkey is None or v is None:
+                continue
+            gk = str(gkey)
+            if m.get("modelName"):
+                model_by_gpu[gk] = str(m["modelName"])
+            dcgm_maps[key][gk] = (m.get("modelName") or "", v)
+    fb_free_total = sum(v for _, v in dcgm_maps["free"].values()) if dcgm_maps["free"] else None
+    gpus_list: list[dict[str, Any]] = []
+    for gk in sorted(model_by_gpu.keys() | set().union(*(dcgm_maps[k].keys() for k in dcgm_keys)), key=lambda x: (len(x), x)):
+        def _gv(k: str) -> float | None:
+            return dcgm_maps[k].get(gk, ("", None))[1]
+        mu, mf = _gv("used"), _gv("free")
+        tot_mib = (mu + mf) if (mu is not None and mf is not None) else None
+        pw = _gv("power")
+        gpus_list.append({
+            "index": gk,
+            "model": model_by_gpu.get(gk, ""),
+            "util": _round(_gv("util"), 1),
+            "temp_c": _round(_gv("temp"), 1),
+            "mem_used_mib": _round(mu, 1),
+            "mem_total_mib": _round(tot_mib, 1),
+            "mem_util": _round_pct(mu / tot_mib) if (mu is not None and tot_mib) else None,
+            # DCGM_FI_DEV_POWER_USAGE 单位为 mW（见 collector/METRICS.md），÷1000 转 W
+            "power_w": _round(pw / 1000, 1) if pw is not None else None,
+            "sm_clock_mhz": _round(_gv("sm"), 0),
+            "mem_clock_mhz": _round(_gv("memclk"), 0),
+        })
+
+    swap_tot_v = _ex_scalar(4)
+    swap_free_v = _ex_scalar(5)
+
     payload = {
         "instance": instance,
         # 主机名来自 node_uname_info{nodename=...}，同 IP 不同端口下用它区分
@@ -1374,14 +1615,26 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         "cpu_usage": _round_pct(_q(cpu)),
         "cpu_cores": int(_q(cpu_cores)) if _q(cpu_cores) is not None else None,
         "load1": _round(_q(load1), 2),
+        "load5": _round(_ex_scalar(0), 2),
+        "load15": _round(_ex_scalar(1), 2),
+        "procs_blocked": (int(_ex_scalar(2)) if _ex_scalar(2) is not None else None),
         "mem_total_bytes": int(mem_total_v) if mem_total_v is not None else None,
+        "mem_avail_bytes": int(mem_avail_v) if mem_avail_v is not None else None,
+        "mem_free_bytes": (int(_ex_scalar(3)) if _ex_scalar(3) is not None else None),
         "mem_used_bytes": int(mem_used_v) if mem_used_v is not None else None,
         "mem_usage": _round_pct(mem_used_v / mem_total_v) if (mem_used_v is not None and mem_total_v) else None,
+        "swap_total_bytes": int(swap_tot_v) if swap_tot_v is not None else None,
+        "swap_free_bytes": int(swap_free_v) if swap_free_v is not None else None,
         "max_temp_c": _round(_q(max_temp), 1),
+        "thermal_zones": thermal_zones,
         "procs_running": int(_q(procs)) if _q(procs) is not None else None,
         "boot_time": int(_q(boot_time)) if _q(boot_time) is not None else None,
         "disk_io_bytes_per_sec": _round(_q(disk_io), 0),
-        "disk_total_bytes": int(_q(disk_size)) if _q(disk_size) is not None else None,
+        "disk_total_bytes": int(disk_total_v) if disk_total_v is not None else (int(_q(disk_size)) if _q(disk_size) is not None else None),
+        "disk_avail_bytes": int(disk_avail_v) if disk_avail_v is not None else None,
+        "disk_usage_pct": _round_pct(disk_used_v / disk_total_v) if (disk_used_v is not None and disk_total_v) else None,
+        "filesystems": filesystems,
+        "interfaces": interfaces,
         "net_rx_bytes_per_sec": _round(_q(net_rx), 0),
         "net_tx_bytes_per_sec": _round(_q(net_tx), 0),
 
@@ -1390,6 +1643,9 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         "gpu_util": _round(_q(gpu_util), 1),
         "gpu_max_temp_c": _round(_q(gpu_temp), 1),
         "gpu_mem_used_mib": _round(_q(gpu_mem_used), 0),
+        "gpu_mem_total_mib": (_round(_q(gpu_mem_used) + fb_free_total, 1)
+                              if (_q(gpu_mem_used) is not None and fb_free_total is not None) else None),
+        "gpus": gpus_list,
         # 型号 → 卡数；同机异构卡会有多项，按卡数降序
         "gpu_models": (
             sorted(
@@ -1443,7 +1699,11 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
         # 主机类型：virtual（虚拟机）/ board（开发板）/ physical（物理机）
         "system_type": _type_label(system_type),
 
-        # 算力：原始 FLOPS/s，按精度分键（fp32/fp64/fp16）。fp16 仅 GPU 有。
+        # 算力：原始 FLOPS/s，按精度分键（fp32/fp64/fp16）。
+        # flops_peak 为 CPU+GPU 合计（保留兼容）；cpu/gpu 分开给出供分区展示，
+        # fp16 仅 GPU Tensor 口径有。
+        "cpu_flops_peak": hf["cpu"],
+        "gpu_flops_peak": hf["gpu"],
         "flops_peak": _sum_flops([hf["cpu"], hf["gpu"]]),
 
         # 同集群其他主机（用于下拉框切换）。按 instance 排序。
@@ -1458,5 +1718,132 @@ async def host_detail(instance: str, request: Request) -> JSONResponse:
             ],
             key=lambda x: x["instance"],
         ),
+    }
+    return cache_response(payload, max_age=request.app.state.settings.cards_cache_s)
+
+
+@router.get("/screen")
+async def screen_extra(request: Request) -> JSONResponse:
+    """态势总览大屏扩展信息聚合（主机形态、算力结构、SDN 控制面与链路质量排行）。
+
+    口径说明（与 collector / QoSController 注册表严格对齐）：
+    - `node_types`：按 instance 关联 `/api/v1/targets` 在线状态统计物理机/虚拟机/开发板；
+      未上报 `node_system_type`（离线或旧采集器）的目标归入 `unknown`，保证 total 之和等于目标总数。
+    - `compute`：CPU/GPU 浮点峰值（FLOPS/s）与 NPU 定点峰值（int8 为 TOPS/s）**分开给出**，不混加。
+    - `links`：loss 为控制器 `tc` 差分**实测**丢包率（%）；delay_ms 为 netem **配置**时延；
+      usage_bps / capacity_bps 分别为实测占用与 OVS link_speed（均为有向边逐条口径）。
+    """
+    (
+        targets, sys_type_rows, cpu_flops_rows, gpu_flops_rows, npu_flops_rows,
+        gpu_cnt_rows, npu_cnt_rows,
+        bw_usage_rows, bw_cap_rows, rules_active_rows, rules_total_rows, rules_sla_rows,
+        mcast_rows, routing_rows, uptime_rows,
+        loss_rows, loss_cfg_rows, delay_rows, link_usage_rows, link_cap_rows,
+    ) = await asyncio.gather(
+        _list_node_targets(request),
+        _safe_query(request, Q_NODE_SYSTEM_TYPE),
+        _safe_query(request, "sum by (precision) (node_cpu_flops_peak)"),
+        _safe_query(request, "sum by (precision) (node_gpu_flops_peak)"),
+        _safe_query(request, "sum by (precision) (node_npu_flops_peak)"),
+        _safe_query(request, "count(DCGM_FI_DEV_GPU_UTIL)"),
+        _safe_query(request, "count(node_npu_info)"),
+        _safe_query(request, Q_LINKS_BANDWIDTH),
+        _safe_query(request, Q_LINKS_CAPACITY),
+        _safe_query(request, Q_RULES_ACTIVE),
+        _safe_query(request, "qos_rules_total"),
+        _safe_query(request, "qos_rules_with_sla"),
+        _safe_query(request, "qos_multicast_groups"),
+        _safe_query(request, "sum(rate(qos_routing_decisions_total[5m]))"),
+        _safe_query(request, "qos_controller_uptime_seconds"),
+        _safe_query(request, Q_LINKS_LOSS),
+        _safe_query(request, Q_LINKS_LOSS_CONFIGURED),
+        _safe_query(request, Q_LINKS_QUALITY),
+        _safe_query(request, "qos_link_bandwidth_usage_bits"),
+        _safe_query(request, Q_LINKS_CAPACITY_PER_LINK),
+        return_exceptions=True,
+    )
+
+    inst_types = _system_type_map(sys_type_rows)
+    node_types: dict[str, dict[str, int]] = {
+        "physical": {"total": 0, "online": 0},
+        "virtual": {"total": 0, "online": 0},
+        "board": {"total": 0, "online": 0},
+        "unknown": {"total": 0, "online": 0},
+    }
+    for t in targets if isinstance(targets, list) else []:
+        labels = (t or {}).get("labels") or {}
+        inst = labels.get("instance", "")
+        tp = inst_types.get(inst, "unknown")
+        if tp not in node_types:
+            tp = "unknown"
+        node_types[tp]["total"] += 1
+        if (t or {}).get("health") == "up":
+            node_types[tp]["online"] += 1
+
+    def _prec_map(rows: Any) -> dict[str, float]:
+        out: dict[str, float] = {}
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            p = (r.get("metric") or {}).get("precision")
+            v = _scalar([r])
+            if p and v is not None:
+                out[p] = out.get(p, 0.0) + v
+        return out
+
+    npu_prec = _prec_map(npu_flops_rows)
+
+    # 逐链路合并：src_dpid / dst_dpid 在拓扑脚本里是交换机名（如 A4、N1）
+    links_map: dict[tuple[str, str], dict[str, Any]] = {}
+
+    def _fill_links(rows: Any, field: str) -> None:
+        for r in rows if isinstance(rows, list) else []:
+            if not isinstance(r, dict):
+                continue
+            m = r.get("metric") or {}
+            src, dst = m.get("src_dpid", ""), m.get("dst_dpid", "")
+            v = _scalar([r])
+            if not src or not dst or v is None:
+                continue
+            row = links_map.setdefault((src, dst), {
+                "source": src, "target": dst, "loss": None, "loss_configured": None,
+                "delay_ms": None, "usage_bps": None, "capacity_bps": None,
+            })
+            row[field] = _round(v, 3 if field.startswith("loss") else 2)
+
+    _fill_links(loss_rows, "loss")
+    _fill_links(loss_cfg_rows, "loss_configured")
+    _fill_links(delay_rows, "delay_ms")
+    _fill_links(link_usage_rows, "usage_bps")
+    _fill_links(link_cap_rows, "capacity_bps")
+
+    all_links = list(links_map.values())
+    loss_known = [l for l in all_links if l["loss"] is not None]
+    loss_known.sort(key=lambda l: -l["loss"])
+    loss_over_1pct = sum(1 for l in loss_known if l["loss"] > 1.0)
+
+    payload = {
+        "clusters_total": len(request.app.state.cluster_meta or {}),
+        "node_types": node_types,
+        "compute": {
+            "cpu_flops": _prec_map(cpu_flops_rows),
+            "gpu_flops": _prec_map(gpu_flops_rows),
+            "npu_flops": npu_prec,  # int8: ops/s (TOPS)，fp16: FLOPS/s
+            "gpu_cards": (int(_scalar(gpu_cnt_rows)) if _scalar(gpu_cnt_rows) is not None else None),
+            "npu_cards": (int(_scalar(npu_cnt_rows)) if _scalar(npu_cnt_rows) is not None else None),
+        },
+        "network": {
+            "usage_bps": _scalar(bw_usage_rows),
+            "capacity_bps": _scalar(bw_cap_rows),
+            "rules_active": _scalar(rules_active_rows),
+            "rules_total": _scalar(rules_total_rows),
+            "rules_sla": _scalar(rules_sla_rows),
+            "multicast_groups": _scalar(mcast_rows),
+            "routing_rate": _round(_scalar(routing_rows), 2),
+            "controller_uptime_s": _round(_scalar(uptime_rows), 0),
+            "links_count": len(all_links) if all_links else None,
+            "loss_over_1pct": loss_over_1pct if loss_known else None,
+            "top_loss_links": loss_known[:5],
+        },
     }
     return cache_response(payload, max_age=request.app.state.settings.cards_cache_s)

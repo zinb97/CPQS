@@ -1,289 +1,286 @@
 {% extends "resource_base.html" %}
 
 {% block resource_content %}
-<div class="resource-padded">
-  <div class="resource-page__header">
-    <div>
-      <h1 class="resource-page__title">集群列表</h1>
-      <p class="resource-page__subtitle">资源管控中心 / 全部集群</p>
+<div class="res-ui">
+  <div>
+    <div class="ru-crumb">
+      <span>资源管控中心</span><span class="sep">/</span><span class="cur">集群列表</span>
+    </div>
+    <div class="ru-page-head">
+      <div>
+        <h1 class="ru-title">集群列表</h1>
+        <p class="ru-sub">全国算力集群实时资源、运行状态与形态分布 · 点击集群查看节点明细</p>
+      </div>
+      <div class="ru-actions">
+        <span class="ru-toolbar-label" id="lastUpdated">更新时间 —</span>
+        <a class="ru-btn" href="/">返回态势大屏</a>
+      </div>
     </div>
   </div>
 
-  <div class="panel" style="flex:1;min-height:0;">
-    <div class="clusters-table-wrap">
-      <table class="clusters-table" id="clustersTable">
+  <!-- 全局概览 -->
+  <div class="ru-kpi-grid">
+    <div class="ru-kpi">
+      <div class="ru-kpi-top"><span>集群总数</span></div>
+      <div class="ru-kpi-value" id="kClusterCount">—</div>
+      <div class="ru-kpi-sub" id="kClusterSub">—</div>
+    </div>
+    <div class="ru-kpi">
+      <div class="ru-kpi-top"><span>节点在线率</span></div>
+      <div class="ru-kpi-value" id="kOnlineRate">—</div>
+      <div class="ru-kpi-sub" id="kOnlineSub">—</div>
+    </div>
+    <div class="ru-kpi">
+      <div class="ru-kpi-top"><span>CPU 总核心</span></div>
+      <div class="ru-kpi-value" id="kCores">—</div>
+      <div class="ru-kpi-sub" id="kMemSub">—</div>
+    </div>
+    <div class="ru-kpi">
+      <div class="ru-kpi-top"><span>FP64 峰值算力合计</span></div>
+      <div class="ru-kpi-value" id="kFlops">—</div>
+      <div class="ru-kpi-sub" id="kFlopsSub">—</div>
+    </div>
+    <div class="ru-kpi">
+      <div class="ru-kpi-top"><span>节点形态分布（已上报）</span></div>
+      <div id="kTypes" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;"><span class="ru-dash">—</span></div>
+      <div class="ru-kpi-sub" id="kTypesSub">物理机 / 虚拟机 / 开发板</div>
+    </div>
+  </div>
+
+  <div class="ru-card">
+    <div class="ru-panel-body" style="padding-bottom:0;">
+      <div class="ru-toolbar">
+        <div class="ru-toolbar-left">
+          <span class="ru-panel-title">算力集群</span>
+          <span class="ru-toolbar-label" id="filterSummary">—</span>
+        </div>
+        <div class="ru-toolbar-right">
+          <input class="ru-input" id="searchInput" type="search" placeholder="搜索名称 / 省份 / 节点主机名" aria-label="搜索集群">
+          <select class="ru-select" id="statusFilter" aria-label="按状态筛选">
+            <option value="">全部状态</option>
+            <option value="healthy">运行正常</option>
+            <option value="warning">部分离线</option>
+            <option value="offline">离线</option>
+            <option value="unknown">状态未知</option>
+          </select>
+          <select class="ru-select" id="sortSelect" aria-label="排序方式">
+            <option value="default">默认排序</option>
+            <option value="flops">按 FP64 算力</option>
+            <option value="cpu">按 CPU 使用率</option>
+            <option value="mem">按内存使用率</option>
+            <option value="nodes">按在线节点数</option>
+          </select>
+          <div class="ru-seg" role="group" aria-label="视图切换">
+            <button type="button" id="viewTableBtn" class="active">表格</button>
+            <button type="button" id="viewCardsBtn">卡片</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="tableWrap" class="ru-table-wrap" style="margin-top:12px;">
+      <table class="ru-table">
         <thead>
           <tr>
             <th>集群</th>
             <th>状态</th>
             <th>省份</th>
-            <th>节点</th>
-            <th>CPU 核数</th>
-            <th>总内存</th>
+            <th>节点形态</th>
+            <th>在线节点</th>
             <th>CPU 使用率</th>
             <th>内存使用率</th>
-            <th>负载 (1m)</th>
-            <th>最高温度</th>
-            <th>GPU 卡数</th>
-            <th>GPU 利用率</th>
             <th>峰值算力</th>
+            <th>加速资源</th>
+            <th>操作</th>
           </tr>
         </thead>
-        <tbody><tr><td colspan="14" class="clusters-table__empty">加载中...</td></tr></tbody>
+        <tbody id="clusterTbody">
+          <tr><td colspan="10" class="ru-empty-cell">加载中...</td></tr>
+        </tbody>
       </table>
+    </div>
+    <div id="cardsWrap" class="ru-panel-body" hidden>
+      <div class="ru-cluster-cards" id="clusterCards"></div>
     </div>
   </div>
 </div>
-
-<style>
-  .resource-padded {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    gap: 16px;
-    padding: 16px;
-    overflow: hidden;
-  }
-  .resource-page__header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-shrink: 0;
-  }
-  .resource-page__title {
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--color-text-primary);
-    margin: 0;
-  }
-  .resource-page__subtitle {
-    font-size: 12px;
-    color: var(--color-text-secondary);
-    margin: 4px 0 0;
-  }
-  .clusters-table-wrap {
-    flex: 1;
-    min-height: 0;
-    overflow: auto;
-  }
-  .clusters-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-  }
-  .clusters-table thead th {
-    text-align: left;
-    font-weight: 500;
-    color: var(--color-text-secondary);
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-bg-secondary);
-    position: sticky;
-    top: 0;
-    z-index: 1;
-    white-space: nowrap;
-  }
-  .clusters-table tbody td {
-    padding: 10px 14px;
-    border-bottom: 1px solid var(--color-border);
-    color: var(--color-text-primary);
-    font-family: var(--font-mono);
-    white-space: nowrap;
-  }
-  .clusters-table tbody tr {
-    cursor: pointer;
-    transition: background var(--transition-fast);
-  }
-  .clusters-table tbody tr:hover {
-    background: var(--color-bg-card-hover);
-  }
-  .clusters-table__empty {
-    text-align: center;
-    padding: 32px !important;
-    color: var(--color-text-muted);
-  }
-  .cluster-name {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .cluster-name__main {
-    font-weight: 600;
-    color: var(--color-text-primary);
-    font-family: var(--font-sans, inherit);
-    font-size: 13px;
-  }
-  .cluster-name__id {
-    font-size: 10px;
-    color: var(--color-text-muted);
-  }
-  .nodes-cell strong {
-    color: var(--color-text-primary);
-    font-size: 13px;
-    margin-right: 2px;
-  }
-  .nodes-cell .total {
-    color: var(--color-text-muted);
-    font-size: 11px;
-  }
-  /* 节点主机名：端口映射下多台服务器共用同一 IP，主机名是唯一区分标识 */
-  .nodes-cell__hosts {
-    font-size: 10px;
-    color: var(--color-text-muted);
-    font-family: var(--font-sans, inherit);
-    max-width: 240px;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-  .usage-cell {
-    display: grid;
-    grid-template-columns: 60px 1fr;
-    align-items: center;
-    gap: 8px;
-  }
-  .usage-cell__bar {
-    width: 100%;
-    height: 6px;
-    background: var(--color-bg-secondary);
-    border-radius: 3px;
-    overflow: hidden;
-  }
-  .usage-cell__fill {
-    height: 100%;
-    border-radius: 3px;
-    transition: width 0.3s ease;
-  }
-  .usage-cell__fill--low { background: var(--color-success); }
-  .usage-cell__fill--mid { background: var(--color-warning); }
-  .usage-cell__fill--high { background: var(--color-danger); }
-  .usage-cell__text {
-    text-align: right;
-    font-family: var(--font-mono);
-    font-size: 12px;
-  }
-</style>
 {% endblock %}
 
 {% block extra_scripts %}
 <script>
-  const STATUS_LABEL = {
-    healthy: '运行中',
-    warning: '部分离线',
-    offline: '离线',
-    unknown: '未知',
-  };
-  const STATUS_CLASS = {
-    healthy: 'status--healthy',
-    warning: 'status--warning',
-    offline: 'status--offline',
-    unknown: 'status--offline',
-  };
+(function () {
+  'use strict';
+  const { esc, isNil, dash, fmtBytes, fmtFlops, flopsParts, bytesParts, fmtTops, fmtPct, typeBadge, statusBadge, usageBar, setHtml, setText, kpiValueHtml } = RU;
 
-  function fmtBytes(n) {
-    if (n == null) return '—';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0;
-    while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
+  let allItems = [];
+  let viewMode = 'table';
+
+  function typeMiniTags(ht) {
+    const t = ht || {};
+    const out = [];
+    if (t.physical > 0) out.push(`<span title="物理机">${typeBadge('physical')}×${t.physical}</span>`);
+    if (t.virtual > 0) out.push(`<span title="虚拟机">${typeBadge('virtual')}×${t.virtual}</span>`);
+    if (t.board > 0) out.push(`<span title="开发板">${typeBadge('board')}×${t.board}</span>`);
+    return out.length ? `<div style="display:flex;gap:6px;flex-wrap:wrap;">${out.join('')}</div>` : dash();
   }
 
-  function fmtFlops(n) {
-    if (n == null || !isFinite(n) || n <= 0) return null;
-    const abs = Math.abs(n);
-    if (abs >= 1e18) return (n / 1e18).toFixed(2) + ' EFLOPS';
-    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' PFLOPS';
-    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TFLOPS';
-    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GFLOPS';
-    return n.toFixed(2) + ' FLOPS';
+  function accelHtml(c) {
+    const parts = [];
+    if ((c.gpu_count || 0) > 0) {
+      parts.push(`<div><span class="ru-tag">GPU</span> ${c.gpu_count} 卡 <span class="ru-cell-sub" style="display:inline;margin-left:4px">${isNil(c.gpu_util) ? '—' : '利用率 ' + fmtPct(c.gpu_util, 0)}</span></div>`);
+    }
+    const npu = c.npu || {};
+    if ((npu.count || 0) > 0) {
+      parts.push(`<div><span class="ru-tag">NPU</span> ${npu.count} 颗 <span class="ru-cell-sub" style="display:inline;margin-left:4px">INT8 ${fmtTops(npu.flops_int8)}</span></div>`);
+    }
+    return parts.length ? `<div style="display:flex;flex-direction:column;gap:5px;">${parts.join('')}</div>` : dash();
   }
 
-  // 算力单元格：主数字 FP64 峰值，副行 FP32。fp16（Tensor 口径）不占位。
-  function flopsCell(peak) {
-    const p = peak || {};
-    const main = fmtFlops(p.fp64);
-    if (!main) return '<span style="color:var(--color-text-muted);">—</span>';
-    const sub = fmtFlops(p.fp32);
-    return `<div class="usage-cell__text">${main}</div>
-      ${sub ? `<div style="font-size:11px;color:var(--color-text-muted);">FP32 ${sub}</div>` : ''}`;
+  function filteredSorted() {
+    const q = (document.getElementById('searchInput').value || '').trim().toLowerCase();
+    const st = document.getElementById('statusFilter').value;
+    const sort = document.getElementById('sortSelect').value;
+    let list = allItems.filter((c) => {
+      if (st && c.status !== st) return false;
+      if (!q) return true;
+      const hay = [c.name, c.id, c.province].concat(c.node_hostnames || []).join(' ').toLowerCase();
+      return hay.includes(q);
+    });
+    const val = (fn) => (v) => { const x = fn(v); return x == null ? -Infinity : x; };
+    if (sort === 'flops') list.sort((a, b) => val((c) => (c.flops_peak || {}).fp64)(b) - val((c) => (c.flops_peak || {}).fp64)(a));
+    else if (sort === 'cpu') list.sort((a, b) => val((c) => c.cpu_usage)(b) - val((c) => c.cpu_usage)(a));
+    else if (sort === 'mem') list.sort((a, b) => val((c) => c.mem_usage)(b) - val((c) => c.mem_usage)(a));
+    else if (sort === 'nodes') list.sort((a, b) => (b.online_nodes || 0) - (a.online_nodes || 0));
+    return list;
   }
 
-  function pctClass(v) {
-    if (v == null) return '';
-    if (v >= 85) return 'usage-cell__fill--high';
-    if (v >= 60) return 'usage-cell__fill--mid';
-    return 'usage-cell__fill--low';
+  function renderSummary() {
+    const n = allItems.length;
+    const healthy = allItems.filter((c) => c.status === 'healthy').length;
+    const nonOk = n - healthy;
+    setHtml('kClusterCount', n ? `<span>${n}</span><span class="unit">个</span>` : dash());
+    setText('kClusterSub', n ? `运行正常 ${healthy} 个 · 其他状态 ${nonOk} 个` : '—');
+
+    const online = allItems.reduce((s, c) => s + (c.online_nodes || 0), 0);
+    const total = allItems.reduce((s, c) => s + (c.total_nodes || 0), 0);
+    const rate = total > 0 ? (online / total) * 100 : null;
+    setHtml('kOnlineRate', kpiValueHtml(rate != null ? rate.toFixed(1) : null, '%'));
+    setText('kOnlineSub', total ? `在线 ${online} / 共 ${total} 台节点` : '—');
+
+    const coresKnown = allItems.some((c) => c.cpu_cores != null);
+    const cores = allItems.reduce((s, c) => s + (c.cpu_cores || 0), 0);
+    const memSum = allItems.reduce((s, c) => s + (c.mem_total_bytes || 0), 0);
+    setHtml('kCores', kpiValueHtml(coresKnown ? String(cores) : null, '核'));
+    setText('kMemSub', memSum > 0 ? `总内存合计 ${fmtBytes(memSum)}` : '总内存 —');
+
+    const fp64 = allItems.reduce((s, c) => s + ((c.flops_peak || {}).fp64 || 0), 0);
+    const fp32 = allItems.reduce((s, c) => s + ((c.flops_peak || {}).fp32 || 0), 0);
+    const f64p = flopsParts(fp64 > 0 ? fp64 : null);
+    setHtml('kFlops', kpiValueHtml(f64p.text, f64p.unit));
+    setText('kFlopsSub', fp32 > 0 ? `FP32 合计 ${fmtFlops(fp32)}` : 'FP32 —');
+
+    const th = allItems.reduce((acc, c) => {
+      const t = c.host_types || {};
+      acc.physical += t.physical || 0;
+      acc.virtual += t.virtual || 0;
+      acc.board += t.board || 0;
+      return acc;
+    }, { physical: 0, virtual: 0, board: 0 });
+    if (th.physical + th.virtual + th.board > 0) {
+      setHtml('kTypes', `<div style="display:flex;gap:8px;flex-wrap:wrap">${typeBadge('physical')}×${th.physical} ${typeBadge('virtual')}×${th.virtual} ${typeBadge('board')}×${th.board}</div>`);
+    } else {
+      setHtml('kTypes', dash());
+    }
   }
 
-  function usageCell(pct) {
-    if (pct == null) return '<div class="usage-cell__text">—</div>';
-    const w = Math.min(100, pct);
-    return `<div class="usage-cell">
-      <div class="usage-cell__bar"><div class="usage-cell__fill ${pctClass(pct)}" style="width:${w}%"></div></div>
-      <div class="usage-cell__text">${pct.toFixed(1)}%</div>
-    </div>`;
-  }
+  function renderList() {
+    const list = filteredSorted();
+    setText('filterSummary', `共 ${allItems.length} 个 · 当前显示 ${list.length} 个`);
+    renderSummary();
 
-  function plainCell(value, suffix) {
-    if (value == null) return '<span style="color:var(--color-text-muted);">—</span>';
-    return value + (suffix || '');
-  }
+    // 表格视图
+    const rows = list.map((c) => {
+      const fp = c.flops_peak || {};
+      const idUrl = '/resource/clusters/' + encodeURIComponent(c.id || '');
+      return `<tr class="ru-click" data-href="${esc(idUrl)}" tabindex="0">
+        <td><div class="ru-cell-main">${esc(c.name || c.id || '—')}</div><div class="ru-cell-addr">${esc(c.id || '')}</div></td>
+        <td>${statusBadge(c.status)}</td>
+        <td>${c.province ? esc(c.province) : dash()}</td>
+        <td>${typeMiniTags(c.host_types)}</td>
+        <td><strong>${c.online_nodes != null ? c.online_nodes : 0}</strong> <span style="color:var(--ru-muted)">/ ${c.total_nodes != null ? c.total_nodes : 0}</span></td>
+        <td>${usageBar(c.cpu_usage)}</td>
+        <td>${usageBar(c.mem_usage, c.mem_total_bytes != null ? '总 ' + fmtBytes(c.mem_total_bytes) : '')}</td>
+        <td><div class="ru-cell-main">${fp.fp64 != null ? fmtFlops(fp.fp64) : dash()}</div>${fp.fp32 != null ? `<div class="ru-cell-sub">FP32 ${fmtFlops(fp.fp32)}</div>` : ''}</td>
+        <td>${accelHtml(c)}</td>
+        <td><a href="${esc(idUrl)}" style="color:var(--ru-blue);text-decoration:none;font-size:12px;">详情 →</a></td>
+      </tr>`;
+    });
+    setHtml('clusterTbody', rows.length ? rows.join('') : `<tr><td colspan="10" class="ru-empty-cell">${allItems.length ? '没有符合筛选条件的集群' : '暂无集群数据'}</td></tr>`);
 
-  function renderRow(c) {
-    const status = c.status || 'unknown';
-    // 节点主机名：端口映射下同 IP 多台服务器，靠主机名区分（IP 会重复）
-    const hosts = c.node_hostnames || [];
-    const hostsCell = hosts.length
-      ? `<div class="nodes-cell__hosts" title="${hosts.join('、')}">${hosts.join('、')}</div>`
-      : '';
-    return `<tr data-id="${c.id}">
-      <td>
-        <div class="cluster-name">
-          <span class="cluster-name__main">${c.name || c.id}</span>
-          <span class="cluster-name__id">${c.id}</span>
+    // 卡片视图
+    const cards = list.map((c) => {
+      const fp = c.flops_peak || {};
+      const idUrl = '/resource/clusters/' + encodeURIComponent(c.id || '');
+      return `<div class="ru-card ru-ccard" data-href="${esc(idUrl)}" tabindex="0" role="link">
+        <div class="ru-ccard-head">
+          <div><div class="ru-ccard-title">${esc(c.name || c.id || '—')}</div><div class="ru-ccard-id">${esc(c.id || '')} · ${esc(c.province || '—')}</div></div>
+          ${statusBadge(c.status)}
         </div>
-      </td>
-      <td><span class="status ${STATUS_CLASS[status] || 'status--offline'}">${STATUS_LABEL[status] || status}</span></td>
-      <td style="font-family:var(--font-sans,inherit);">${c.province || '—'}</td>
-      <td class="nodes-cell"><strong>${c.online_nodes ?? 0}</strong><span class="total">/ ${c.total_nodes ?? 0}</span>${hostsCell}</td>
-      <td>${plainCell(c.cpu_cores, ' 核')}</td>
-      <td>${plainCell(c.mem_total_bytes != null ? fmtBytes(c.mem_total_bytes) : null)}</td>
-      <td>${usageCell(c.cpu_usage)}</td>
-      <td>${usageCell(c.mem_usage)}</td>
-      <td>${plainCell(c.load1 != null ? c.load1.toFixed(2) : null)}</td>
-      <td>${plainCell(c.max_temp_c != null ? c.max_temp_c.toFixed(1) + '°C' : null)}</td>
-      <td>${c.gpu_count > 0 ? `<strong>${c.gpu_count}</strong> 卡` : '<span style="color:var(--color-text-muted);">—</span>'}</td>
-      <td>${usageCell(c.gpu_util)}</td>
-      <td>${flopsCell(c.flops_peak)}</td>
-    </tr>`;
+        <div>${typeMiniTags(c.host_types)}</div>
+        <div class="ru-ccard-metrics">
+          <div><div class="ru-ccard-metric-label">在线节点</div>${(() => { const on = c.online_nodes || 0, tot = c.total_nodes || 0; return `<div class="ru-usage"><div class="ru-usage-bar"><div class="ru-usage-fill" style="width:${tot ? Math.min(100, on / tot * 100) : 0}%"></div></div><span class="ru-usage-text">${on} / ${tot}</span></div>`; })()}</div>
+          <div><div class="ru-ccard-metric-label">CPU 使用率</div>${usageBar(c.cpu_usage)}</div>
+          <div><div class="ru-ccard-metric-label">内存使用率</div>${usageBar(c.mem_usage)}</div>
+          <div><div class="ru-ccard-metric-label">FP64 峰值算力</div><strong>${fp.fp64 != null ? fmtFlops(fp.fp64) : '—'}</strong></div>
+        </div>
+        <div class="ru-ccard-foot"><span>加速资源</span><div>${accelHtml(c)}</div></div>
+      </div>`;
+    });
+    setHtml('clusterCards', cards.length ? cards.join('') : '<div class="ru-dash" style="padding:24px;text-align:center;">没有符合筛选条件的集群</div>');
+
+    document.querySelectorAll('[data-href]').forEach((el) => {
+      if (el._boundHref) return;
+      el._boundHref = true;
+      el.addEventListener('click', (e) => {
+        if (e.target.closest('a')) return; // 点内部链接走默认行为
+        const url = el.getAttribute('data-href');
+        if (url) location.href = url;
+      });
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' && el.getAttribute('data-href')) location.href = el.getAttribute('data-href');
+      });
+    });
   }
+
+  function applyView() {
+    document.getElementById('viewTableBtn').classList.toggle('active', viewMode === 'table');
+    document.getElementById('viewCardsBtn').classList.toggle('active', viewMode === 'cards');
+    document.getElementById('tableWrap').hidden = viewMode !== 'table';
+    document.getElementById('cardsWrap').hidden = viewMode !== 'cards';
+  }
+
+  ['searchInput', 'statusFilter', 'sortSelect'].forEach((id) => {
+    document.getElementById(id).addEventListener('input', renderList);
+    document.getElementById(id).addEventListener('change', renderList);
+  });
+  document.getElementById('viewTableBtn').addEventListener('click', () => { viewMode = 'table'; applyView(); });
+  document.getElementById('viewCardsBtn').addEventListener('click', () => { viewMode = 'cards'; applyView(); });
 
   async function refresh() {
-    const tbody = document.querySelector('#clustersTable tbody');
     try {
       const r = await fetch('/api/metrics/clusters');
-      const data = await r.json();
-      const items = data.items || [];
-      if (!items.length) {
-        tbody.innerHTML = '<tr><td colspan="14" class="clusters-table__empty">暂无集群数据</td></tr>';
-        return;
-      }
-      tbody.innerHTML = items.map(renderRow).join('');
-      tbody.querySelectorAll('tr[data-id]').forEach((tr) => {
-        tr.addEventListener('click', () => {
-          const id = tr.dataset.id;
-          if (id) location.href = '/resource/clusters/' + encodeURIComponent(id);
-        });
-      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const d = await r.json();
+      allItems = d.items || [];
+      setText('lastUpdated', '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+      renderList();
     } catch (e) {
-      tbody.innerHTML = '<tr><td colspan="14" class="clusters-table__empty">数据加载失败</td></tr>';
+      if (!allItems.length) setHtml('clusterTbody', '<tr><td colspan="10" class="ru-empty-cell">数据加载失败，请稍后重试</td></tr>');
     }
   }
 
   refresh();
   setInterval(refresh, 10000);
+})();
 </script>
 {% endblock %}

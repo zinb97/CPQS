@@ -1,20 +1,13 @@
 {% extends "base.html" %}
 
-{# 资源管控中心公共布局：仅提供内容容器。 #}
-{# 顶部子导航由侧边栏渲染（menu.children）。 #}
-{# 子页面继承本模板并填充 {% block resource_content %}。 #}
+{% block extra_head %}
+<link rel="stylesheet" href="/static/css/resource.css">
+{% endblock %}
 
+{# 资源管控中心公共布局（简约风）：仅提供滚动容器与共享资源。 #}
 {% block content %}
 <div class="resource-page">
   {% block resource_content %}{% endblock %}
 </div>
-
-<style>
-  .resource-page {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    overflow: hidden;
-  }
-</style>
+<script src="/static/js/resource.js"></script>
 {% endblock %}

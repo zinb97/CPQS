@@ -10,127 +10,153 @@
 {% block content %}
 <div class="dashboard-screen">
 
-  <div class="particles" id="dsParticles"></div>
+  <div class="ds-ambient" aria-hidden="true"></div>
+  <div class="particles" id="dsParticles" aria-hidden="true"></div>
 
   {% if not prom_ok %}
   <div class="ds-promo-alert" role="alert">
-    ⚠ Prometheus 不可用 · 指标展示为降级数据 · 检查 <code>{{ prometheus_url }}</code>
+    ⚠ Prometheus 不可用 · 当前展示降级/空态数据 · 数据源 <code>{{ prometheus_url }}</code>
   </div>
   {% endif %}
 
   <div class="dashboard">
 
-    <!-- ========== HEADER ========== -->
+    <!-- ========== 科技顶栏 ========== -->
     <header class="ds-header">
       <div class="ds-header-left">
-        <span class="status-dot"></span>
-        <span id="dsHeaderStatus">系统运行中</span>
-        <span style="opacity:0.6">|</span>
-        <span>SLA: <b id="dsHeaderSla" style="color:var(--green)">—</b></span>
+        <span class="ds-live-chip"><i class="status-dot"></i><span id="dsHeaderStatus">数据链路正常</span></span>
+        <span class="ds-h-sep">|</span>
+        <span class="ds-sla-item">节点可用率 <b id="dsHeaderSla">—</b></span>
       </div>
       <div class="ds-title-wrap">
-        <h1><span class="ds-title-deco">⬡</span>算力网络服务质量态势总览<span class="ds-title-deco">⬡</span></h1>
-        <div class="ds-title-en">COMPUTING POWER NETWORK · QoS OVERVIEW</div>
+        <div class="ds-title-wing left" aria-hidden="true"></div>
+        <div class="ds-title-center">
+          <h1>算力网络服务质量态势总览</h1>
+          <div class="ds-title-en">COMPUTING POWER NETWORK · QoS SITUATION AWARENESS</div>
+        </div>
+        <div class="ds-title-wing right" aria-hidden="true"></div>
       </div>
       <div class="ds-header-right">
-        <span id="dsDateText">—</span>
-        <span id="dsWeekText" style="opacity:0.6">—</span>
-        <span id="dsTimeText" style="color:var(--cyan);font-family:Consolas,monospace;font-size:18px;letter-spacing:2px;">—</span>
-        <button id="dsFullscreen" class="ds-fullscreen-btn" type="button"
-                aria-label="切换全屏" title="网页全屏">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
-               stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
-               aria-hidden="true">
-            <path d="M4 9V5a1 1 0 0 1 1-1h4"/>
-            <path d="M20 9V5a1 1 0 0 0-1-1h-4"/>
-            <path d="M4 15v4a1 1 0 0 0 1 1h4"/>
-            <path d="M20 15v4a1 1 0 0 1-1 1h-4"/>
+        <div class="ds-clock-box">
+          <span id="dsTimeText">—</span>
+          <small><span id="dsDateText">—</span> <span id="dsWeekText">—</span></small>
+        </div>
+        <button id="dsFullscreen" class="ds-fullscreen-btn" type="button" aria-label="切换全屏" title="网页全屏（Esc 退出）">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M4 9V5a1 1 0 0 1 1-1h4"/><path d="M20 9V5a1 1 0 0 0-1-1h-4"/>
+            <path d="M4 15v4a1 1 0 0 0 1 1h4"/><path d="M20 15v4a1 1 0 0 1 1 1h-4"/>
           </svg>
         </button>
       </div>
     </header>
 
-    <!-- ========== KPI ========== -->
-    <section class="kpi-strip"
-             id="kpiStrip"
-             data-endpoint="/api/metrics/overview"
-             data-keys='["flops_fp64","online_clusters","online_nodes","memory_total","links"]'
-             data-totals-keys='["total_nodes"]'
-             data-labels='["总算力 FP64","算力集群","在线节点","内存资源","网络链路"]'
-             data-icons='["◆","⬡","◈","▣","⇆"]'
-             data-formats='["plain","plain","combined:total_nodes","plain","plain"]'>
-    </section>
+    <!-- ========== KPI 指标带（6 项） ========== -->
+    <section class="kpi-strip" id="kpiStrip" aria-label="全局核心指标"></section>
 
-    <!-- ========== MAIN ========== -->
+    <!-- ========== 主体三栏 ========== -->
     <section class="ds-main">
 
       <!-- 左列 -->
-      <div class="ds-col">
+      <div class="ds-col ds-col-left">
         <div class="panel">
-          <span class="corner-tr"></span><span class="corner-bl"></span>
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
           <div class="panel-header">
-            <div class="panel-title">算力资源分布</div>
-            <div class="panel-tag">REAL-TIME</div>
+            <div class="panel-title">集群 FP64 峰值算力排行</div>
+            <div class="panel-tag">FLOPS</div>
           </div>
           <div class="panel-body">
-            <div id="chartResource" class="chart"></div>
+            <div id="chartComputeRank" class="chart"></div>
           </div>
         </div>
 
         <div class="panel">
-          <span class="corner-tr"></span><span class="corner-bl"></span>
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
           <div class="panel-header">
-            <div class="panel-title">算力中心负载 TOP6</div>
-            <div class="panel-tag">TOP</div>
+            <div class="panel-title">算力装机结构</div>
+            <div class="panel-tag">CPU · GPU · NPU</div>
           </div>
-          <div class="panel-body">
-            <div id="computeList" class="compute-list"></div>
+          <div class="panel-body" id="computeBreakdown">
+            <div class="ds-empty">加载算力结构…</div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+          <div class="panel-header">
+            <div class="panel-title">主机形态分布</div>
+            <div class="panel-tag">在线 / 总数</div>
+          </div>
+          <div class="panel-body" id="hostTypePanel">
+            <div class="ds-empty">加载主机形态…</div>
           </div>
         </div>
       </div>
 
-      <!-- 中央地图 -->
-      <div class="panel map-panel">
-        <span class="corner-tr"></span><span class="corner-bl"></span>
-        <div class="map-stats">
-          <div class="map-stat">
-            <div class="v"><span id="msTotal">—</span><small>座</small></div>
-            <div class="l">算力集群</div>
+      <!-- 中列：地图 + 集群运行表 -->
+      <div class="ds-col-center">
+        <div class="panel map-panel">
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+          <div class="map-top-bar">
+            <div class="panel-title">全国算力网络拓扑</div>
+            <div class="map-top-right">
+              <span class="map-crumb" id="mapCrumb">全国视图 · 点击省份或左上角胶囊下钻</span>
+              <button id="mapBack" class="map-back" hidden type="button">← 返回全国</button>
+            </div>
           </div>
-          <div class="map-stat">
-            <div class="v"><span id="msEdge">—</span><small>个</small></div>
-            <div class="l">在线节点</div>
+          <div class="map-stats">
+            <div class="map-stat"><div class="v" id="msClusters">—</div><div class="l">在线集群</div></div>
+            <div class="map-stat"><div class="v" id="msNodes">—</div><div class="l">在线节点</div></div>
+            <div class="map-stat"><div class="v" id="msHealth">—</div><div class="l">节点健康度</div></div>
+            <div class="map-stat"><div class="v" id="msBwUtil">—</div><div class="l">骨干带宽利用率</div></div>
           </div>
-          <div class="map-stat">
-            <div class="v"><span id="msTask">—</span></div>
-            <div class="l">Packet-In 事件</div>
+          <div class="map-stage" id="mapStage">
+            <div class="map-prov-chips" id="mapProvChips"></div>
+            <div id="chartMap" class="chart"></div>
           </div>
-          <div class="map-stat">
-            <div class="v"><span id="msHealth">—</span><small>%</small></div>
-            <div class="l">节点健康度</div>
+          <div class="map-legend">
+            <div class="legend-group">
+              <span class="legend-item"><i class="legend-dot normal"></i>运行正常</span>
+              <span class="legend-item"><i class="legend-dot busy"></i>状态未知</span>
+              <span class="legend-item"><i class="legend-dot warn"></i>部分离线</span>
+              <span class="legend-item"><i class="legend-dot alert"></i>离线</span>
+            </div>
           </div>
         </div>
 
-        <div class="panel-body map-stage" id="mapStage">
-          <button id="mapBack" class="map-back" hidden type="button">← 返回全国</button>
-          <div id="chartMap" class="chart"></div>
-        </div>
-
-        <div class="map-legend">
-          <div class="legend-item"><span class="legend-dot normal"></span>在线</div>
-          <div class="legend-item"><span class="legend-dot busy"></span>降级</div>
-          <div class="legend-item"><span class="legend-dot warn"></span>告警</div>
-          <div class="legend-item"><span class="legend-dot alert"></span>离线</div>
+        <div class="panel cluster-table-panel">
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+          <div class="panel-header">
+            <div class="panel-title">集群实时运行一览</div>
+            <a class="panel-link" href="/resource/clusters">进入资源管控 →</a>
+          </div>
+          <div class="panel-body cluster-table-wrap">
+            <table class="ds-table">
+              <thead>
+                <tr>
+                  <th>集群</th>
+                  <th>状态</th>
+                  <th>节点</th>
+                  <th>CPU</th>
+                  <th>内存</th>
+                  <th>FP64 峰值算力</th>
+                  <th>形态构成</th>
+                </tr>
+              </thead>
+              <tbody id="clusterBriefBody">
+                <tr><td colspan="7" class="ds-table-empty">加载中…</td></tr>
+              </tbody>
+            </table>
+          </div>
         </div>
       </div>
 
       <!-- 右列 -->
-      <div class="ds-col">
+      <div class="ds-col ds-col-right">
         <div class="panel">
-          <span class="corner-tr"></span><span class="corner-bl"></span>
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
           <div class="panel-header">
-            <div class="panel-title">网络流量实时监测</div>
-            <div class="panel-tag">Mbps</div>
+            <div class="panel-title">网络流量趋势</div>
+            <div class="panel-tag">24h · Mbps</div>
           </div>
           <div class="panel-body">
             <div id="chartTraffic" class="chart"></div>
@@ -138,31 +164,43 @@
         </div>
 
         <div class="panel">
-          <span class="corner-tr"></span><span class="corner-bl"></span>
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
           <div class="panel-header">
-            <div class="panel-title">网络 QoS 评分</div>
+            <div class="panel-title">网络 QoS 六维评分</div>
+            <div class="panel-tag">0–100</div>
           </div>
-          <div class="panel-body">
-            <div id="chartQos" class="chart"></div>
+          <div class="panel-body qos-split">
+            <div id="chartQos" class="chart qos-radar"></div>
+            <div class="qos-bars" id="qosBars"></div>
+          </div>
+        </div>
+
+        <div class="panel">
+          <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
+          <div class="panel-header">
+            <div class="panel-title">链路质量与控制面</div>
+            <div class="panel-tag">实测丢包 / 控制指标</div>
+          </div>
+          <div class="panel-body link-cp-body">
+            <div class="link-loss-list" id="linkLossList">
+              <div class="ds-empty">加载链路质量…</div>
+            </div>
+            <div class="cp-grid" id="cpGrid"></div>
           </div>
         </div>
       </div>
 
     </section>
 
-    <!-- ========== FOOTER ========== -->
+    <!-- ========== 底部状态栏 ========== -->
     <footer class="ds-footer">
       <div class="alert-bar">
-        <div class="alert-label"><span class="status-dot"></span>实时告警</div>
-        <div class="alert-marquee">
-          <span id="alertText">
-            <i>暂无告警</i>
-          </span>
-        </div>
+        <div class="alert-label"><i class="status-dot alert-dot"></i><span id="alertCountLabel">实时告警</span></div>
+        <div class="alert-marquee"><span id="alertText"><i>暂无告警</i></span></div>
       </div>
       <div class="node-list">
-        <span class="label">节点状态</span>
-        <span id="nodePills" style="display:flex;gap:10px;overflow:hidden;"></span>
+        <span class="label">集群态势</span>
+        <div id="nodePills" class="node-pills"></div>
       </div>
     </footer>
 

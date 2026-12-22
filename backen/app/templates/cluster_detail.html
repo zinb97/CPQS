@@ -1,396 +1,386 @@
 {% extends "resource_base.html" %}
 
 {% block resource_content %}
-<div class="resource-padded">
-  <div class="resource-page__header">
-    <div>
-      <a href="/resource/clusters" class="back-link">← 返回集群列表</a>
-      <h1 class="resource-page__title" id="clusterTitle">{{ cluster_id }}</h1>
-      <p class="resource-page__subtitle">资源管控中心 / 集群详情</p>
+<div class="res-ui">
+  <div>
+    <div class="ru-crumb">
+      <a href="/resource">资源管控中心</a><span class="sep">/</span>
+      <a href="/resource/clusters">集群列表</a><span class="sep">/</span>
+      <span class="cur" id="crumbName">{{ cluster_id }}</span>
     </div>
-    <span class="status status--offline" id="clusterStatus" hidden></span>
-  </div>
-
-  <div class="cluster-detail__metrics">
-    <div class="metric-card">
-      <div class="metric-card__header">
-        <span class="metric-card__label">CPU 使用率</span>
-        <div class="metric-card__icon metric-card__icon--blue">●</div>
+    <div class="ru-page-head">
+      <div>
+        <div class="ru-title-row">
+          <h1 class="ru-title" id="clusterTitle">{{ cluster_id }}</h1>
+          <span id="clusterStatus"></span>
+          <span class="ru-tag" id="clusterProvince" hidden></span>
+        </div>
+        <p class="ru-sub"><span>集群 ID：<span class="ru-mono">{{ cluster_id }}</span></span><span>·</span><span id="clusterMetaLine">节点实时状态与资源概览</span></p>
       </div>
-      <div class="metric-card__value" id="mCpu">—</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-card__header">
-        <span class="metric-card__label">内存使用率</span>
-        <div class="metric-card__icon metric-card__icon--purple">●</div>
+      <div class="ru-actions">
+        <span class="ru-toolbar-label" id="lastUpdated">—</span>
+        <a class="ru-btn" href="/resource/clusters">← 返回集群列表</a>
       </div>
-      <div class="metric-card__value" id="mMem">—</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-card__header">
-        <span class="metric-card__label">负载 (1m)</span>
-        <div class="metric-card__icon metric-card__icon--green">●</div>
-      </div>
-      <div class="metric-card__value" id="mLoad">—</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-card__header">
-        <span class="metric-card__label">最高温度</span>
-        <div class="metric-card__icon metric-card__icon--red">●</div>
-      </div>
-      <div class="metric-card__value" id="mTemp">—</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-card__header">
-        <span class="metric-card__label">CPU 核数</span>
-        <div class="metric-card__icon metric-card__icon--yellow">●</div>
-      </div>
-      <div class="metric-card__value" id="mCores">—</div>
-    </div>
-    <div class="metric-card">
-      <div class="metric-card__header">
-        <span class="metric-card__label">总内存</span>
-        <div class="metric-card__icon metric-card__icon--purple">●</div>
-      </div>
-      <div class="metric-card__value" id="mMemTot">—</div>
-    </div>
-    <div class="metric-card" id="flopsCard" hidden>
-      <div class="metric-card__header">
-        <span class="metric-card__label">峰值算力</span>
-        <div class="metric-card__icon metric-card__icon--blue">●</div>
-      </div>
-      <div class="metric-card__value" id="mFlops">—</div>
-      <div class="metric-card__sub" id="mFlopsUsed">—</div>
-    </div>
-    <div class="metric-card npu-dependent" hidden>
-      <div class="metric-card__header">
-        <span class="metric-card__label">昇腾 NPU</span>
-        <div class="metric-card__icon metric-card__icon--blue">●</div>
-      </div>
-      <div class="metric-card__value" id="mNpuCount">—</div>
-      <div class="metric-card__sub" id="mNpuFlops">—</div>
     </div>
   </div>
 
-  <div class="panel" style="flex:1;min-height:0;">
-    <div class="panel__title">节点列表</div>
-    <div class="nodes-wrap">
-      <table class="nodes-table" id="nodesTable">
-        <thead>
-          <tr>
-            <th>主机</th>
-            <th>状态</th>
-            <th>CPU</th>
-            <th>内存</th>
-            <th>负载</th>
-            <th>温度</th>
-            <th>进程数</th>
-            <th>GPU</th>
-            <th>NPU</th>
-            <th>类型</th>
-            <th>峰值算力</th>
-            <th>最近抓取</th>
-          </tr>
-        </thead>
-        <tbody><tr><td colspan="10" class="nodes-table__empty">加载中...</td></tr></tbody>
+  <div class="ru-kpi-grid" id="kpiGrid"></div>
+
+  <div style="display:grid;grid-template-columns:minmax(0,1.7fr) minmax(280px,1fr);gap:14px;" class="cluster-mid-grid">
+    <div id="compareChartMount"></div>
+    <div class="ru-card">
+      <div class="ru-panel-head">
+        <span class="ru-panel-title">节点形态与加速构成</span>
+        <span class="ru-panel-sub">点击类型可筛选下方列表</span>
+      </div>
+      <div class="ru-panel-body" id="compBody">
+        <div class="ru-comp-bar" id="compBar"></div>
+        <div class="ru-comp-list" id="compList"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="ru-card">
+    <div class="ru-panel-head">
+      <div style="display:flex;align-items:center;gap:10px;">
+        <span class="ru-panel-title">节点列表</span>
+        <span class="ru-panel-sub" id="nodeSummary">—</span>
+      </div>
+    </div>
+    <div class="ru-panel-body" style="padding-bottom:14px;border-bottom:1px solid #f2f4f7;">
+      <div class="ru-toolbar">
+        <div class="ru-toolbar-left">
+          <input class="ru-input" id="nodeSearch" type="search" placeholder="搜索主机名或 ip:端口" aria-label="搜索节点">
+          <select class="ru-select" id="typeFilter" aria-label="按主机类型筛选"></select>
+          <select class="ru-select" id="healthFilter" aria-label="按在线状态筛选">
+            <option value="">全部状态</option>
+            <option value="up">在线</option>
+            <option value="down">离线</option>
+          </select>
+          <select class="ru-select" id="accelFilter" aria-label="按加速卡筛选" hidden></select>
+        </div>
+        <div class="ru-toolbar-right">
+          <select class="ru-select" id="nodeSort" aria-label="节点排序">
+            <option value="default">默认排序</option>
+            <option value="cpu">CPU 使用率 ↓</option>
+            <option value="mem">内存使用率 ↓</option>
+            <option value="flops">FP64 算力 ↓</option>
+          </select>
+        </div>
+      </div>
+    </div>
+    <div class="ru-table-wrap">
+      <table class="ru-table" id="nodesTable">
+        <thead id="nodesHead"></thead>
+        <tbody id="nodesBody">
+          <tr><td colspan="10" class="ru-empty-cell">加载中...</td></tr>
+        </tbody>
       </table>
     </div>
   </div>
 </div>
-
 <style>
-  .resource-padded {
-    display: flex;
-    flex-direction: column;
-    height: 100%;
-    gap: 16px;
-    padding: 16px;
-    overflow: hidden;
-  }
-  .resource-page__header {
-    display: flex;
-    justify-content: space-between;
-    align-items: flex-end;
-    flex-shrink: 0;
-  }
-  .resource-page__title {
-    font-size: 20px;
-    font-weight: 600;
-    color: var(--color-text-primary);
-    margin: 4px 0 0;
-  }
-  .resource-page__subtitle {
-    font-size: 12px;
-    color: var(--color-text-secondary);
-    margin: 4px 0 0;
-  }
-  .back-link {
-    font-size: 12px;
-    color: var(--color-text-secondary);
-    text-decoration: none;
-  }
-  .back-link:hover { color: var(--color-accent); }
-  .cluster-detail__metrics {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
-    gap: 12px;
-    flex-shrink: 0;
-  }
-  .nodes-wrap {
-    flex: 1;
-    min-height: 0;
-    overflow-y: auto;
-  }
-  .nodes-table {
-    width: 100%;
-    border-collapse: collapse;
-    font-size: 12px;
-  }
-  .nodes-table thead th {
-    text-align: left;
-    font-weight: 500;
-    color: var(--color-text-secondary);
-    font-size: 11px;
-    text-transform: uppercase;
-    letter-spacing: 0.5px;
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--color-border);
-    background: var(--color-bg-secondary);
-    position: sticky;
-    top: 0;
-    z-index: 1;
-  }
-  .nodes-table tbody td {
-    padding: 8px 12px;
-    border-bottom: 1px solid var(--color-border);
-    color: var(--color-text-primary);
-    font-family: var(--font-mono);
-  }
-  .nodes-table tbody tr {
-    cursor: pointer;
-    transition: background var(--transition-fast);
-  }
-  .nodes-table tbody tr:hover {
-    background: var(--color-bg-card-hover);
-  }
-  .nodes-table__empty {
-    text-align: center;
-    padding: 24px !important;
-    color: var(--color-text-muted);
-  }
-  .mem-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .mem-cell__bar {
-    width: 60px;
-    height: 4px;
-    background: var(--color-bg-secondary);
-    border-radius: 2px;
-    overflow: hidden;
-  }
-  .mem-cell__fill {
-    height: 100%;
-    background: var(--color-accent);
-  }
-  /* 主机名为主标识（端口映射下同 IP 多台机器靠它区分），地址为副标识 */
-  .node-cell {
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-  }
-  .node-cell__name {
-    font-weight: 600;
-    color: var(--color-text-primary);
-    font-family: var(--font-sans, inherit);
-    font-size: 13px;
-  }
-  .node-cell__addr {
-    font-size: 10px;
-    color: var(--color-text-muted);
+  @media (max-width: 1080px) {
+    .cluster-mid-grid { grid-template-columns: 1fr !important; }
   }
 </style>
 {% endblock %}
 
 {% block extra_scripts %}
+<script src="/static/vendor/echarts.min.js"></script>
 <script>
+(function () {
+  'use strict';
+  const { esc, isNil, dash, fmtBytes, fmtFlops, flopsParts, fmtTops, fmtPct, fmtTime, typeBadge, statusBadge, usageBar, setHtml, setText, kpiValueHtml } = RU;
   const CLUSTER_ID = {{ cluster_id | tojson }};
-  const STATUS_LABEL = { healthy: '运行中', warning: '部分离线', offline: '离线', unknown: '未知' };
-  const STATUS_CLASS = { healthy: 'status--healthy', warning: 'status--warning', offline: 'status--offline', unknown: 'status--offline' };
-  // 节点表的 health 是 Prometheus 抓取目标状态（up/down），与上面的集群状态
-  // 不是一套取值，需要单独的映射，否则节点恒显示成灰色的原始英文。
-  const HEALTH_LABEL = { up: '运行中', down: '离线', unknown: '未知' };
-  const HEALTH_CLASS = { up: 'status--healthy', down: 'status--offline', unknown: 'status--offline' };
+  const HEAD_MAP = { physical: 'physical', virtual: 'virtual', board: 'board' };
 
-  function fmtBytes(n) {
-    if (n == null) return '—';
-    const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-    let i = 0; while (n >= 1024 && i < units.length - 1) { n /= 1024; i++; }
-    return n.toFixed(n >= 100 ? 0 : 1) + ' ' + units[i];
-  }
-  function fmtTime(s) {
-    if (!s) return '—';
-    try { return new Date(s).toLocaleString('zh-CN', { hour12: false }); }
-    catch { return s; }
-  }
-  function fmtFlops(n) {
-    if (n == null || !isFinite(n) || n <= 0) return null;
-    const abs = Math.abs(n);
-    if (abs >= 1e18) return (n / 1e18).toFixed(2) + ' EFLOPS';
-    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' PFLOPS';
-    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TFLOPS';
-    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GFLOPS';
-    return n.toFixed(2) + ' FLOPS';
-  }
-  function pct(v) { return v == null ? '—' : v.toFixed(1) + '%'; }
+  let lastData = null;
+  let compareChart = null;
+  // 集群加速列能力（会话内粘性：某次轮询掉线不让表格列闪动）
+  let stickyCols = { gpu: false, npu: false };
+  try {
+    const s = JSON.parse(sessionStorage.getItem('ru_cluster_cols_' + CLUSTER_ID) || 'null');
+    if (s) stickyCols = Object.assign(stickyCols, s);
+  } catch (e) { /* 忽略存储异常 */ }
 
-  // 主数值取 FP64（HPC/TOP500 口径），副行补充 FP32 与 Tensor 口径。
-  function renderFlops(peak) {
-    const card = document.getElementById('flopsCard');
-    const p = peak || {};
-    if (!p.fp32 && !p.fp64 && !p.fp16) { card.hidden = true; return; }
-    card.hidden = false;
-    document.getElementById('mFlops').textContent = fmtFlops(p.fp64 || p.fp32);
-    const bits = [];
-    if (p.fp32) bits.push('FP32 ' + fmtFlops(p.fp32));
-    if (p.fp16) bits.push('FP16 ' + fmtFlops(p.fp16));
-    document.getElementById('mFlopsUsed').textContent = bits.join(' · ') || '—';
+  function kpiHtml(icon, label, valText, unitText, subHtml) {
+    return `<div class="ru-kpi">
+      <div class="ru-kpi-top"><span>${esc(label)}</span><span class="ru-kpi-icon">${icon}</span></div>
+      <div class="ru-kpi-value">${kpiValueHtml(valText, unitText)}</div>
+      <div class="ru-kpi-sub">${subHtml || '—'}</div>
+    </div>`;
   }
 
-  function flopsCell(peak) {
-    const p = peak || {};
-    const main = fmtFlops(p.fp64);
-    if (!main) return '<span style="color:var(--color-text-muted);">—</span>';
-    const sub = fmtFlops(p.fp32);
-    return `<div>${main}</div>
-      ${sub ? `<div style="font-size:10px;color:var(--color-text-muted);">FP32 ${sub}</div>` : ''}`;
-  }
-
-  // NPU 的 int8 峰值单位是 TOPS（定点运算次数/s），不是 FLOPS，
-  // 必须单独格式化，否则 8 TOPS 会被显示成 "8.00 TFLOPS"（量纲错了）。
-  function fmtTops(n) {
-    if (n == null || !isFinite(n) || n <= 0) return '—';
-    const abs = Math.abs(n);
-    if (abs >= 1e15) return (n / 1e15).toFixed(2) + ' POPS';
-    if (abs >= 1e12) return (n / 1e12).toFixed(2) + ' TOPS';
-    if (abs >= 1e9) return (n / 1e9).toFixed(2) + ' GOPS';
-    return n.toFixed(2) + ' OPS';
-  }
-
-  // 节点类型（由 collector 判定：node_system_type{type=...}）
-  const NODE_TYPE_LABEL = {
-    virtual: '虚拟机',
-    board: '开发板',
-    physical: '物理机',
-  };
-
-  function typeCell(type) {
-    const known = !!NODE_TYPE_LABEL[type];
-    const label = known ? NODE_TYPE_LABEL[type] : '—';
-    return `<span class="node-type node-type--${known ? type : 'unknown'}">${label}</span>`;
-  }
-
-  function npuCell(npu) {
-    const n = npu || {};
-    if (!n.count) return '<span style="color:var(--color-text-muted);">—</span>';
-    const fp = n.flops_peak || {};
-    const sub = [fmtTops(fp.int8)];
-    if (fp.fp16) sub.push('FP16 ' + fmtFlops(fp.fp16));
-    if (n.aicore_util != null) sub.push('AI Core ' + n.aicore_util.toFixed(0) + '%');
-    return `<strong>${n.count}</strong> 卡<br><span style="font-size:10px;color:var(--color-text-muted);">${sub.filter(Boolean).join(' · ')}</span>`;
-  }
-
-  function render(nodes) {
-    const tbody = document.querySelector('#nodesTable tbody');
-    if (!nodes || !nodes.length) {
-      tbody.innerHTML = '<tr><td colspan="12" class="nodes-table__empty">该集群下暂无节点</td></tr>';
-      return;
+  function renderKpis(d) {
+    const hasGpuCluster = (d.gpu_count || 0) > 0 || stickyCols.gpu;
+    const hasNpuCluster = ((d.npu || {}).count || 0) > 0 || stickyCols.npu;
+    const fp = d.flops_peak || {};
+    const f64 = flopsParts(fp.fp64 != null ? fp.fp64 : null);
+    const cn = d.npu || {};
+    const cards = [
+      kpiHtml(RU.ICONS.server, '在线节点', `${d.online_nodes != null ? d.online_nodes : 0} / ${d.total_nodes != null ? d.total_nodes : 0}`, '台', statusBadge(d.status)),
+      kpiHtml(RU.ICONS.cpu, 'CPU 平均利用率', isNil(d.cpu_usage) ? null : Number(d.cpu_usage).toFixed(1), '%', d.cpu_cores != null ? `共 ${d.cpu_cores} 核` : 'CPU 核数 —'),
+      kpiHtml(RU.ICONS.mem, '内存平均利用率', isNil(d.mem_usage) ? null : Number(d.mem_usage).toFixed(1), '%', d.mem_total_bytes != null ? `总内存 ${fmtBytes(d.mem_total_bytes)}` : '总内存 —'),
+      kpiHtml(RU.ICONS.bolt, hasGpuCluster ? 'FP64 峰值算力 (CPU+GPU)' : 'FP64 峰值算力', f64.text, f64.unit, fp.fp32 != null ? `FP32 ${fmtFlops(fp.fp32)}` : 'FP32 —'),
+      kpiHtml(RU.ICONS.clock, '平均负载 (1m)', isNil(d.load1) ? null : Number(d.load1).toFixed(2), '', d.max_temp_c != null ? `节点最高温度 ${Number(d.max_temp_c).toFixed(1)}°C` : '最高温度 —'),
+    ];
+    if (hasGpuCluster) {
+      const parts = [];
+      if (d.gpu_util != null) parts.push('平均利用率 ' + fmtPct(d.gpu_util, 0));
+      if (d.gpu_max_temp_c != null) parts.push('最高温 ' + d.gpu_max_temp_c.toFixed(1) + '°C');
+      cards.push(kpiHtml(RU.ICONS.bolt, 'GPU 资源', isNil(d.gpu_count) ? null : String(d.gpu_count), '卡', parts.length ? parts.join(' · ') : '利用率 —'));
     }
-    tbody.innerHTML = nodes.map((n) => {
-      const health = n.health || 'unknown';
-      const memWidth = n.mem_usage != null ? Math.min(100, n.mem_usage) : 0;
-      const addr = (n.instance || '—');
-      // 端口映射下多台服务器共用同一 IP，只显示 IP 无法分辨；主机名做主标识。
-      const name = n.hostname || '';
-      const addrCell = name
-        ? `<div class="node-cell"><span class="node-cell__name">${name}</span><span class="node-cell__addr">${addr}</span></div>`
-        : `<div class="node-cell"><span class="node-cell__addr">${addr}</span></div>`;
-      const gpuCell = n.gpu_count > 0
-        ? `<strong>${n.gpu_count}</strong> 卡<br><span style="font-size:10px;color:var(--color-text-muted);">${n.gpu_util == null ? '—' : n.gpu_util.toFixed(0) + '%'}${n.gpu_max_temp_c != null ? ' · ' + n.gpu_max_temp_c.toFixed(0) + '°C' : ''}</span>`
-        : '<span style="color:var(--color-text-muted);">—</span>';
-      return `<tr data-instance="${n.instance}">
-        <td>${addrCell}</td>
-        <td><span class="status ${HEALTH_CLASS[health] || 'status--offline'}">${HEALTH_LABEL[health] || health}</span></td>
-        <td>${pct(n.cpu_usage)}</td>
-        <td>
-          <div class="mem-cell">
-            <span>${pct(n.mem_usage)}</span>
-            <span style="font-size:10px;color:var(--color-text-muted);">${fmtBytes(n.mem_used_bytes)} / ${fmtBytes(n.mem_total_bytes)}</span>
-            <div class="mem-cell__bar"><div class="mem-cell__fill" style="width:${memWidth}%"></div></div>
-          </div>
-        </td>
-        <td>${n.load1 == null ? '—' : n.load1.toFixed(2)}</td>
-        <td>${n.max_temp_c == null ? '—' : n.max_temp_c.toFixed(1) + '°C'}</td>
-        <td>${n.procs_running ?? '—'}</td>
-        <td>${gpuCell}</td>
-        <td>${npuCell(n.npu)}</td>
-        <td>${typeCell(n.system_type)}</td>
-        <td>${flopsCell(n.flops_peak)}</td>
-        <td style="font-size:11px;color:var(--color-text-secondary);">${fmtTime(n.last_scrape)}</td>
-      </tr>`;
-    }).join('');
-    tbody.querySelectorAll('tr[data-instance]').forEach((tr) => {
-      tr.addEventListener('click', () => {
-        // 必须带端口：所有服务器共用同一 IP，只有 ip:port 才能唯一定位一台机器
-        const inst = tr.dataset.instance || '';
-        if (inst) location.href = '/resource/hosts/' + encodeURIComponent(inst);
-      });
+    if (hasNpuCluster) {
+      const parts = [];
+      if (cn.aicore_util != null) parts.push('AI Core ' + fmtPct(cn.aicore_util, 0));
+      const fp16 = (cn.flops_peak || {}).fp16;
+      parts.push('INT8 ' + fmtTops((cn.flops_peak || {}).int8));
+      cards.push(kpiHtml(RU.ICONS.chip, '昇腾 NPU', isNil(cn.count) ? null : String(cn.count), '颗', parts.join(' · ')));
+    }
+    setHtml('kpiGrid', cards.join(''));
+  }
+
+  function renderComp(d, nodes) {
+    const counts = { physical: 0, virtual: 0, board: 0 };
+    nodes.forEach((n) => { if (counts[n.system_type] != null) counts[n.system_type]++; });
+    const sum = counts.physical + counts.virtual + counts.board;
+    const colors = { physical: '#257de0', virtual: '#f47230', board: '#00b894' };
+    const order = ['physical', 'virtual', 'board'];
+    setHtml('compBar', sum ? order.filter((k) => counts[k] > 0).map((k) =>
+      `<div class="ru-comp-seg" style="width:${(counts[k] / sum) * 100}%;background:${colors[k]}" title="${k}: ${counts[k]} 台"></div>`
+    ).join('') : '');
+
+    const activeType = document.getElementById('typeFilter').value;
+    const rows = order.map((k) => {
+      const label = { physical: '物理机', virtual: '虚拟机', board: '开发板' }[k];
+      const pctTxt = sum ? ((counts[k] / sum) * 100).toFixed(0) + '%' : '—';
+      const bg = activeType === k ? 'background:#f5f9ff;border-radius:6px;padding:4px 6px;' : 'padding:4px 0;cursor:pointer;';
+      return `<div class="ru-comp-item" style="${bg}" data-filter-type="${k}" role="button" tabindex="0">
+        <span style="display:flex;align-items:center;gap:8px;">${typeBadge(k)}</span>
+        <span style="font-variant-numeric:tabular-nums;"><strong>${counts[k]}</strong> 台 <span style="color:var(--ru-muted);margin-left:4px">${pctTxt}</span></span>
+      </div>`;
     });
+    const gpuNodes = nodes.filter((n) => (n.gpu_count || 0) > 0);
+    const npuNodes = nodes.filter((n) => ((n.npu || {}).count || 0) > 0);
+    if (gpuNodes.length) {
+      const gsum = gpuNodes.reduce((s, n) => s + (n.gpu_count || 0), 0);
+      rows.push(`<div class="ru-comp-item" style="padding:4px 0;border-top:1px solid #f2f4f7;"><span style="color:var(--ru-ink-2)">含 GPU 节点</span><span><strong>${gpuNodes.length}</strong> 台 · 共 ${gsum} 卡</span></div>`);
+    }
+    if (npuNodes.length) {
+      const nsum = npuNodes.reduce((s, n) => s + ((n.npu || {}).count || 0), 0);
+      rows.push(`<div class="ru-comp-item" style="padding:4px 0;"><span style="color:var(--ru-ink-2)">含 NPU 节点</span><span><strong>${npuNodes.length}</strong> 台 · 共 ${nsum} 颗</span></div>`);
+    }
+    setHtml('compList', rows.join(''));
+    document.querySelectorAll('#compList [data-filter-type]').forEach((el) => {
+      el.onclick = () => {
+        const sel = document.getElementById('typeFilter');
+        const k = el.getAttribute('data-filter-type');
+        if (counts[k] > 0) {
+          sel.value = (sel.value === k) ? '' : k;
+          renderNodes(lastData);
+        }
+      };
+    });
+  }
+
+  function renderFilterOptions(nodes, d) {
+    const typeSel = document.getElementById('typeFilter');
+    const prevT = typeSel.value;
+    const present = new Set(nodes.map((n) => n.system_type).filter(Boolean));
+    const opts = ['<option value="">全部类型</option>'];
+    [['physical', '物理机'], ['virtual', '虚拟机'], ['board', '开发板']].forEach(([k, label]) => {
+      if (present.has(k)) opts.push(`<option value="${k}">${label}</option>`);
+    });
+    setHtml(typeSel, opts.join(''));
+    typeSel.value = present.has(prevT) ? prevT : '';
+
+    // 加速筛选下拉：只包含该集群实际具备的类型
+    const accelSel = document.getElementById('accelFilter');
+    const prevA = accelSel.value;
+    const hasGpu = stickyCols.gpu, hasNpu = stickyCols.npu;
+    accelSel.hidden = !(hasGpu || hasNpu);
+    const aopts = ['<option value="">全部算力类型</option>'];
+    if (hasGpu) aopts.push('<option value="gpu">仅看含 GPU 节点</option>');
+    if (hasNpu) aopts.push('<option value="npu">仅看含 NPU 节点</option>');
+    setHtml(accelSel, aopts.join(''));
+    accelSel.value = ['', 'gpu', 'npu'].includes(prevA) && (prevA === '' || (prevA === 'gpu' && hasGpu) || (prevA === 'npu' && hasNpu)) ? prevA : '';
+  }
+
+  function gpuCell(n) {
+    if ((n.gpu_count || 0) > 0) {
+      const sub = [n.gpu_util != null ? '利用率 ' + fmtPct(n.gpu_util, 0) : null, n.gpu_max_temp_c != null ? n.gpu_max_temp_c.toFixed(0) + '°C' : null].filter(Boolean).join(' · ');
+      return `<div><strong>${n.gpu_count}</strong> 卡</div>${sub ? `<div class="ru-cell-sub">${sub}</div>` : ''}`;
+    }
+    return dash(); // 单节点无 GPU（列本身因集群内有 GPU 而保留）
+  }
+
+  function npuCell(n) {
+    const np = n.npu || {};
+    if ((np.count || 0) > 0) {
+      const sub = [np.aicore_util != null ? 'AI Core ' + fmtPct(np.aicore_util, 0) : null, (np.flops_peak || {}).int8 != null ? 'INT8 ' + fmtTops(np.flops_peak.int8) : null].filter(Boolean).join(' · ');
+      return `<div><strong>${np.count}</strong> 颗</div>${sub ? `<div class="ru-cell-sub">${esc(sub)}</div>` : ''}`;
+    }
+    return dash();
+  }
+
+  function renderNodes(d) {
+    if (!d) return;
+    const nodes = d.nodes || [];
+    renderFilterOptions(nodes, d);
+
+    const q = (document.getElementById('nodeSearch').value || '').trim().toLowerCase();
+    const ft = document.getElementById('typeFilter').value;
+    const fh = document.getElementById('healthFilter').value;
+    const fa = document.getElementById('accelFilter').value;
+    const sort = document.getElementById('nodeSort').value;
+
+    let list = nodes.filter((n) => {
+      if (ft && n.system_type !== ft) return false;
+      if (fh && (n.health || 'unknown') !== fh) return false;
+      if (fa === 'gpu' && (n.gpu_count || 0) <= 0) return false;
+      if (fa === 'npu' && ((n.npu || {}).count || 0) <= 0) return false;
+      if (q) {
+        const hay = ((n.hostname || '') + ' ' + (n.instance || '')).toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+    const nv = (fn) => (v) => { const x = fn(v); return x == null ? -Infinity : x; };
+    if (sort === 'cpu') list.sort((a, b) => nv((x) => x.cpu_usage)(b) - nv((x) => x.cpu_usage)(a));
+    else if (sort === 'mem') list.sort((a, b) => nv((x) => x.mem_usage)(b) - nv((x) => x.mem_usage)(a));
+    else if (sort === 'flops') list.sort((a, b) => nv((x) => (x.flops_peak || {}).fp64)(b) - nv((x) => (x.flops_peak || {}).fp64)(a));
+
+    setText('nodeSummary', `共 ${nodes.length} 台 · 显示 ${list.length} 台`);
+    const showGpu = stickyCols.gpu, showNpu = stickyCols.npu;
+    const colCount = 7 + (showGpu ? 1 : 0) + (showNpu ? 1 : 0) + 1;
+
+    const ths = [
+      '<th>主机</th>', '<th>类型</th>', '<th>状态</th>', '<th>CPU 使用率</th>',
+      '<th>内存使用率</th>', '<th>负载 (1m)</th>', '<th>峰值算力</th>',
+    ];
+    if (showGpu) ths.push('<th>GPU</th>');
+    if (showNpu) ths.push('<th>NPU</th>');
+    ths.push('<th>最近抓取</th>');
+    setHtml('nodesHead', '<tr>' + ths.join('') + '</tr>');
+
+    const rows = list.map((n) => {
+      const inst = n.instance || '';
+      const url = '/resource/hosts/' + encodeURIComponent(inst);
+      const name = n.hostname || '—';
+      const fp = n.flops_peak || {};
+      const memCap = n.mem_used_bytes != null && n.mem_total_bytes != null
+        ? `${fmtBytes(n.mem_used_bytes)} / ${fmtBytes(n.mem_total_bytes)}` : '';
+      const tds = [
+        `<td><div class="ru-cell-main">${esc(name)}</div><div class="ru-cell-addr">${esc(inst)}</div></td>`,
+        `<td>${typeBadge(n.system_type)}</td>`,
+        `<td>${statusBadge(n.health || 'unknown', 'health')}</td>`,
+        `<td>${usageBar(n.cpu_usage)}</td>`,
+        `<td>${usageBar(n.mem_usage, memCap)}</td>`,
+        `<td><div>${isNil(n.load1) ? dash() : Number(n.load1).toFixed(2)}</div><div class="ru-cell-sub">运行进程 ${n.procs_running != null ? n.procs_running : '—'}</div></td>`,
+        `<td><div class="ru-cell-main">${fp.fp64 != null ? fmtFlops(fp.fp64) : dash()}</div>${fp.fp32 != null ? `<div class="ru-cell-sub">FP32 ${fmtFlops(fp.fp32)}</div>` : ''}</td>`,
+      ];
+      if (showGpu) tds.push(`<td>${gpuCell(n)}</td>`);
+      if (showNpu) tds.push(`<td>${npuCell(n)}</td>`);
+      tds.push(`<td style="color:var(--ru-ink-2);font-size:12px;">${esc(fmtTime(n.last_scrape))}</td>`);
+      return `<tr class="ru-click" data-inst="${esc(inst)}" tabindex="0">${tds.join('')}</tr>`;
+    });
+    setHtml('nodesBody', rows.length
+      ? rows.join('')
+      : `<tr><td colspan="${colCount}" class="ru-empty-cell">${nodes.length ? '没有符合筛选条件的节点' : '该集群下暂无节点'}</td></tr>`);
+
+    document.querySelectorAll('#nodesBody tr[data-inst]').forEach((tr) => {
+      tr.onclick = () => {
+        const inst = tr.getAttribute('data-inst');
+        if (inst) location.href = '/resource/hosts/' + encodeURIComponent(inst);
+      };
+      tr.onkeydown = (e) => {
+        if (e.key === 'Enter') {
+          const inst = tr.getAttribute('data-inst');
+          if (inst) location.href = '/resource/hosts/' + encodeURIComponent(inst);
+        }
+      };
+    });
+  }
+
+  function renderCompare(d) {
+    const nodes = (d.nodes || []).slice();
+    const labels = nodes.map((n) => n.hostname || n.instance || '—');
+    if (!compareChart && typeof echarts !== 'undefined') {
+      compareChart = new RU.ChartCard(document.getElementById('compareChartMount'), {
+        title: '节点资源使用率对比',
+        unit: '%（单轴 0–100%）',
+        kind: 'bar',
+        yMin: 0,
+        yMax: 100,
+        barMaxWidth: 18,
+        format: (v) => Number(v).toFixed(1) + '%',
+        axisFormat: (v) => v + '%',
+      });
+    }
+    if (compareChart) {
+      compareChart.cfg.categories = labels;
+      compareChart.update([
+        { name: 'CPU 使用率', color: RU.SERIES_COLORS[0], points: nodes.map((n) => ({ label: n.hostname || n.instance, value: n.cpu_usage })) },
+        { name: '内存使用率', color: RU.SERIES_COLORS[1], points: nodes.map((n) => ({ label: n.hostname || n.instance, value: n.mem_usage })) },
+      ]);
+    } else {
+      setHtml('compareChartMount', '<div class="ru-card ru-panel-body ru-dash">图表组件未加载</div>');
+    }
   }
 
   async function refresh() {
     try {
       const r = await fetch('/api/metrics/clusters/' + encodeURIComponent(CLUSTER_ID));
       if (r.status === 404) {
-        document.getElementById('clusterTitle').textContent = '集群不存在';
+        setText('clusterTitle', '集群不存在');
+        setHtml('nodesBody', '<tr><td colspan="10" class="ru-empty-cell">未找到该集群（可能未在集群元数据 cluster_locations.yaml 中配置）</td></tr>');
         return;
       }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
       const d = await r.json();
-      document.getElementById('clusterTitle').textContent = d.name || d.id;
-      document.getElementById('mCpu').textContent = pct(d.cpu_usage);
-      document.getElementById('mMem').textContent = pct(d.mem_usage);
-      document.getElementById('mLoad').textContent = d.load1 == null ? '—' : d.load1.toFixed(2);
-      document.getElementById('mTemp').textContent = d.max_temp_c == null ? '—' : d.max_temp_c.toFixed(1) + '°C';
-      document.getElementById('mCores').textContent = d.cpu_cores ?? '—';
-      document.getElementById('mMemTot').textContent = fmtBytes(d.mem_total_bytes);
-      renderFlops(d.flops_peak);
-      // 昇腾 NPU 卡片：集群内没有 NPU 时隐藏
-      const cn = d.npu || {};
-      const npuVisible = (cn.count || 0) > 0;
-      document.querySelectorAll('.npu-dependent').forEach((el) => {
-        el.hidden = !npuVisible;
-      });
-      if (npuVisible) {
-        document.getElementById('mNpuCount').textContent = cn.count + ' 卡';
-        const cfp = cn.flops_peak || {};
-        // 副行只放主口径（INT8 TOPS）；FP16 等明细在下方节点表逐台列出，
-        // 卡片宽度有限，全塞进来会被 CSS 截断成 "FP16…"
-        document.getElementById('mNpuFlops').textContent =
-          fmtTops(cfp.int8) + ' INT8';
+      lastData = d;
+
+      const nodes = d.nodes || [];
+      const hasGpuNow = (d.gpu_count || 0) > 0 || nodes.some((n) => (n.gpu_count || 0) > 0);
+      const hasNpuNow = ((d.npu || {}).count || 0) > 0 || nodes.some((n) => ((n.npu || {}).count || 0) > 0);
+      if (hasGpuNow || hasNpuNow) {
+        stickyCols.gpu = stickyCols.gpu || hasGpuNow;
+        stickyCols.npu = stickyCols.npu || hasNpuNow;
+        try { sessionStorage.setItem('ru_cluster_cols_' + CLUSTER_ID, JSON.stringify(stickyCols)); } catch (e) {}
       }
-      const status = d.status || 'unknown';
-      const badge = document.getElementById('clusterStatus');
-      badge.hidden = false;
-      badge.className = 'status ' + (STATUS_CLASS[status] || 'status--offline');
-      badge.textContent = STATUS_LABEL[status] || status;
-      render(d.nodes || []);
+
+      setText('clusterTitle', d.name || d.id || CLUSTER_ID);
+      setText('crumbName', d.name || d.id || CLUSTER_ID);
+      setHtml('clusterStatus', statusBadge(d.status));
+      const provEl = document.getElementById('clusterProvince');
+      if (d.province) {
+        provEl.hidden = false;
+        provEl.textContent = d.province;
+      } else {
+        provEl.hidden = true;
+      }
+      const coords = Array.isArray(d.location) ? d.location.join(', ') : '';
+      setText('clusterMetaLine', [d.province ? '省份 ' + d.province : '', coords ? '坐标 ' + coords : ''].filter(Boolean).join(' · ') || '节点实时状态与资源概览');
+      setText('lastUpdated', '更新于 ' + new Date().toLocaleTimeString('zh-CN', { hour12: false }));
+
+      renderKpis(d);
+      renderComp(d, nodes);
+      renderNodes(d);
+      renderCompare(d);
     } catch (e) {
-      console.error('集群详情加载失败:', e);
+      setText('lastUpdated', '刷新失败，保留上次数据');
     }
   }
 
+  ['nodeSearch', 'typeFilter', 'healthFilter', 'accelFilter', 'nodeSort'].forEach((id) => {
+    const el = document.getElementById(id);
+    el.addEventListener('input', () => renderNodes(lastData));
+    el.addEventListener('change', () => renderNodes(lastData));
+  });
+
   refresh();
   setInterval(refresh, 10000);
+})();
 </script>
 {% endblock %}
