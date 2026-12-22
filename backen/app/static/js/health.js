@@ -122,7 +122,7 @@
 
   function render(rows) {
     if (!rows.length) {
-      body.innerHTML = '<tr><td colspan="9" class="hb-empty">暂无目标服务器</td></tr>';
+      body.innerHTML = '<tr><td colspan="8" class="hb-empty">暂无目标服务器</td></tr>';
       return;
     }
     body.innerHTML = rows.map((r) => {
@@ -138,7 +138,6 @@
       return `<tr>
         <td>${esc(t.hostname || '—')}</td>
         <td>${esc(t.cluster || '—')}</td>
-        <td class="hb-mono">${esc(t.instance)}</td>
         <td class="${cls}">${fmt(r.tcp)}</td>
         <td>${fmt(r.dns)}</td>
         <td>${fmt(r.ttfb)}</td>
@@ -208,7 +207,7 @@
       render(rows);
     } catch (e) {
       if (token !== runToken) return;
-      body.innerHTML = `<tr><td colspan="9" class="hb-empty hb-bad">加载失败：${esc(e.message || e)}</td></tr>`;
+      body.innerHTML = `<tr><td colspan="8" class="hb-empty hb-bad">加载失败：${esc(e.message || e)}</td></tr>`;
     } finally {
       if (token === runToken) {
         btn.disabled = false;

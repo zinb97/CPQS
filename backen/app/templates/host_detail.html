@@ -7,16 +7,16 @@
       <a href="/resource">资源管控中心</a><span class="sep">/</span>
       <a href="/resource/clusters">集群列表</a><span class="sep">/</span>
       <a href="/resource/clusters" id="crumbCluster">集群</a><span class="sep">/</span>
-      <span class="cur" id="crumbHost">{{ instance }}</span>
+      <span class="cur" id="crumbHost">主机详情</span>
     </div>
     <div class="ru-page-head">
       <div style="min-width:0;">
         <div class="ru-title-row">
-          <h1 class="ru-title" id="hostTitle">{{ instance }}</h1>
+          <h1 class="ru-title" id="hostTitle">主机详情</h1>
           <span id="hostTypeBadge"></span>
           <span id="hostStatusBadge"></span>
         </div>
-        <p class="ru-sub" id="hostSubLine"><span class="ru-mono">{{ instance }}</span></p>
+        <p class="ru-sub" id="hostSubLine">加载主机信息…</p>
         <div id="capTagRow" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;"></div>
       </div>
       <div class="ru-actions">
@@ -427,7 +427,6 @@
     panels.push(infoPanel('采集与运行状态', [
       { label: '所属集群', html: clusterHtml },
       { label: '省份', value: d.province },
-      { label: 'Prometheus 实例', value: d.instance || INSTANCE },
       { label: '抓取任务', value: d.job },
       { label: '抓取状态', html: statusBadge(d.health || 'unknown', 'health') },
       { label: '最近抓取时间', value: d.last_scrape ? fmtTime(d.last_scrape) : null },
@@ -520,15 +519,20 @@
     syncCapabilityDom(caps);
 
     const name = d.hostname || (d.uname && d.uname.nodename) || '';
-    setText('hostTitle', name || d.instance || INSTANCE);
-    setText('crumbHost', name || d.instance || INSTANCE);
+    const dispName = name || '未命名主机';
+    setText('hostTitle', dispName);
+    setText('crumbHost', dispName);
+    document.title = dispName + ' - 资源管控中心';
     setHtml('hostTypeBadge', typeBadge(caps.type || d.system_type));
     setHtml('hostStatusBadge', statusBadge(d.health || 'unknown', 'health'));
 
-    const subParts = [`<span class="ru-mono">${esc(d.instance || INSTANCE)}</span>`];
-    if (d.province) subParts.push(`<span>省份 ${esc(d.province)}</span>`);
-    if (d.cluster_name || d.cluster_id) subParts.push(`<span>所属集群 ${esc(d.cluster_name || d.cluster_id)}</span>`);
-    setHtml('hostSubLine', subParts.join('<span style="color:var(--ru-muted)">·</span>'));
+    // 副标识不展示 IP 和端口，只显示省份 / 所属集群 / 硬件架构
+    const subText = [
+      d.province ? '省份 ' + d.province : '',
+      (d.cluster_name || d.cluster_id) ? '所属集群 ' + (d.cluster_name || d.cluster_id) : '',
+      (d.uname && d.uname.machine) ? '硬件架构 ' + d.uname.machine : '',
+    ].filter(Boolean).join('  ·  ');
+    setText('hostSubLine', subText || '运行状态与硬件详情');
 
     // 能力标签行（只放加速能力标签；无加速能力时整行隐藏，避免冗余空白）
     const tags = [];
@@ -558,8 +562,10 @@
     }
     const sel = document.getElementById('hostSelect');
     const ch = d.cluster_hosts || [];
-    const optsHtml = ch.map((h) => {
-      const lbl = (h.hostname || h.instance) + (h.hostname ? `（${h.instance}）` : '') + (h.health === 'up' ? '' : ' [离线]');
+    const optsHtml = ch.map((h, i) => {
+      // 下拉框不展示 IP/端口：有主机名用主机名，缺主机名的离线节点用序号区分
+      const baseName = h.hostname || `未命名主机 ${i + 1}`;
+      const lbl = baseName + (h.health === 'up' ? '' : ' [离线]');
       const cur = h.instance === d.instance || h.instance === INSTANCE ? ' selected' : '';
       return `<option value="${esc(h.instance)}"${cur}>${esc(lbl)}</option>`;
     }).join('');

@@ -2,7 +2,8 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+import secrets
+from dataclasses import dataclass, field
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,15 @@ class Settings:
     # 每台服务器采样次数（页面侧取中位数作为代表值）
     health_probe_samples: int = 3
 
+    # ===== 用户登录会话 =====
+    # 默认账号 zinb / zinb1234（可用 AUTH_USERNAME / AUTH_PASSWORD 覆盖）。
+    # auth_secret 默认每次进程启动随机生成：重启后旧 Cookie 失效，更安全；
+    # 如需重启后保持登录态，用环境变量 AUTH_SECRET 指定固定密钥。
+    auth_username: str = "zinb"
+    auth_password: str = "zinb1234"
+    auth_secret: str = field(default_factory=lambda: secrets.token_hex(32))
+    auth_session_ttl_s: int = 86400
+
     # ===== iframe 壳的外部子系统地址 =====
     # backen 不做反向代理，浏览器必须能直连这些地址才能渲染 iframe。
     # 默认值对应当前部署环境：
@@ -62,5 +72,11 @@ class Settings:
             shell_compute_url=os.getenv("SHELL_COMPUTE_URL", cls.shell_compute_url),
             health_probe_samples=int(
                 os.getenv("HEALTH_PROBE_SAMPLES", cls.health_probe_samples)
+            ),
+            auth_username=os.getenv("AUTH_USERNAME", cls.auth_username),
+            auth_password=os.getenv("AUTH_PASSWORD", cls.auth_password),
+            auth_secret=os.getenv("AUTH_SECRET") or secrets.token_hex(32),
+            auth_session_ttl_s=int(
+                os.getenv("AUTH_SESSION_TTL_S", cls.auth_session_ttl_s)
             ),
         )

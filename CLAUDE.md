@@ -85,7 +85,7 @@ backen FastAPI :8000 (SSR + /api/metrics/*)
   | `qos_link_delay_ms` | **配置** | netem 的 delay 参数。被动采集拿不到 RTT。**实测时延由 `backen` 的 `GET /health` 页面在浏览器侧主动探测给出**（浏览器 → 各采集器）；QoS 雷达里的「时延」维度仍评的是这个配置值 |
 
   推论：`qos_link_delay_ms` 恒定不变时，QoS 雷达的「时延」「抖动」两个维度**永远是满分**——它们现在评的是配置值，不是实测值。别当实测结果读。
-- **端口映射下的主机标识**：服务器大量共用同一批 IP（`134.175.151.196` / `101.34.209.104` / `62.234.30.254` / `36.137.29.152`），Prometheus `instance` 标签形如 `101.34.209.104:9111`，**只有端口能区分机器**。约定：界面主标识用**主机名**（`node_uname_info{nodename=...}`，由 `app/prometheus/targets.py` 的 `node_hostnames()` 解析；`api.py` 里的 `_node_hostnames()` 是薄封装，转发到同一个函数，**与 `/health` 端点同源，别再写一份**），`ip:port` 只作副标识；URL、路由、PromQL 一律用完整的 `ip:port`，只传裸 IP 有歧义（后端兜底会挑在线的那台，见 `api.py` 的 `_match_instance_by_ip`）。前端改 URL 时**不要剥掉端口**，否则会跳到同 IP 的另一台机器。
+- **端口映射下的主机标识与界面展示规则**：服务器大量共用同一批 IP（`134.175.151.196` / `101.34.209.104` / `62.234.30.254` / `36.137.29.152`），Prometheus `instance` 标签形如 `101.34.209.104:9111`，**只有端口能区分机器**。约定：界面主标识用**主机名**（`node_uname_info{nodename=...}`，由 `app/prometheus/targets.py` 的 `node_hostnames()` 解析；`api.py` 里的 `_node_hostnames()` 是薄封装，转发到同一个函数，**与 `/health` 端点同源，别再写一份**）。**界面上不显示节点的 IP 和端口**（集群/主机详情表格副行、主机详情副标与下拉框、`/health` 地址列、页面 `<title>` 均不展示 IP；未采集到主机名时显示 `—` 或「未命名主机」）——**但 URL、路由、`href`/`data-*` 属性、`<option value>` 与 PromQL 仍必须用完整的 `ip:port`**（后端靠它唯一定位机器，只传裸 IP 有歧义，见 `api.py` 的 `_match_instance_by_ip`）。前端改 URL 时**不要剥掉端口**，否则会跳到同 IP 的另一台机器。
 - `backen/app/routers/shells.py` 的 `/network` 默认指向 `http://192.168.10.31:8080/`，与 QoSController 的 `--wsapi-port 8080` 是**同一 host:port**（该端口同时是 RYU WS 端口和 Web 可视化端口）。backen 不做代理，控制器没起来这个页面就是空白 iframe。四个壳的地址**都不写死在代码里**，而是放在 `Settings`（`SHELL_NETWORK_URL` / `SHELL_TASK_URL` / `SHELL_TELEMETRY_URL` / `SHELL_COMPUTE_URL`），请求时从 `app.state.settings` 取，改环境变量即生效。默认的 `192.168.10.31` 是**内网直连**地址，其余三个默认走 `134.175.151.196` 的端口映射（`32000`/`39280`/`8765`，不是 `101.34.209.104`——`app/config.py` 里已改为后者）。**本机网卡 `enp0s31f6` 的 IP 就是 `192.168.10.31`**，所以在本机起 backen 时默认 `PROMETHEUS_URL=http://192.168.10.31:9090` 与 `SHELL_NETWORK_URL=http://192.168.10.31:8080/` 指向的就是本机的 Docker Prometheus 和本机的 ryu-manager，无需额外配环境变量。**实测 `101.34.209.104:8080` 没有 frp 映射（连接不通）**，控制器的 8080 目前只有内网可达；外网访问 backen 时 `/network` 的 iframe 会空白，需先加 frpc 映射再把 `SHELL_NETWORK_URL` 指过去
 - `prometheus/prometheus.yml` 里的 `scrape_configs` 决定了 `cluster` / `location` / `job` 标签的来源，**这些标签由 Prometheus 注入，collector 与控制器自己都不上报**。缺 `cluster` 标签会导致 `by(cluster)` 聚合（资源管控中心整套 `q_cluster_*` PromQL）返回空。
 - **仓库里的 `prometheus/prometheus.yml` 不是运行中的那份**——本机 Prometheus 跑在 Docker 容器里（`prom/prometheus`，`--config.file=/etc/prometheus/prometheus.yml`），容器把宿主机的 **`/opt/prometheus/prometheus.yml`** 挂载进去。两者内容基本一致（仅 job 顺序不同），但**改仓库那份对运行实例零影响**，改完必须同步到 `/opt/prometheus/prometheus.yml` 并 reload Prometheus（`POST http://127.0.0.1:9090/-/reload`）。另注意本机 `collector/metrics_exporter.py` 监听 9100，但两份配置都**没有**把 `127.0.0.1:9100` 列为抓取目标，所以本机这 80 核 / 125 GiB 不计入大屏
@@ -329,6 +329,15 @@ python3 deploy-tool/deploy.py status --all   # 只读：查远端后台任务状
 | `SHELL_TELEMETRY_URL` | `http://134.175.151.196:39280/pages/vis.html` | `/telemetry` 壳的 iframe 地址 |
 | `SHELL_COMPUTE_URL` | `http://134.175.151.196:8765` | `/compute` 壳的 iframe 地址 |
 | `HEALTH_PROBE_SAMPLES` | `3` | `/health` 页面每台服务器采样次数（取中位数） |
+| `AUTH_USERNAME` / `AUTH_PASSWORD` | `zinb` / `zinb1234` | 登录用户名与密码（仅环境变量或 `app/config.py` 默认配置，不打印到页面/日志） |
+| `AUTH_SECRET` | 每次启动随机生成 | 会话 Cookie HMAC 签名密钥；不固定时重启服务即让旧登录态全部失效 |
+| `AUTH_SESSION_TTL_S` | `86400` | 登录 Cookie 有效期（秒，默认 24 小时） |
+
+### 用户登录保护（backen）
+
+- 路由在 `app/routers/auth.py`：`GET/POST /login`（表单用 `urllib.parse.parse_qs` 解析，**不依赖 python-multipart**）、`GET/POST /logout`；模板 `app/templates/login.html`（自带内联样式与 `/static/logo/logo-light.svg`）。登录成功 303 回跳 `next`（经 `safe_next_url()` 限制为站内路径防 open-redirect）。
+- 会话实现 `app/auth.py`：HMAC-SHA256 签名的 Cookie `cpqs_session`（`HttpOnly`、`SameSite=Lax`），密码校验用 sha256 摘要 + `compare_digest`。
+- 全局守卫在 `main.py` 的 `@app.middleware("http")`：**只豁免 `/login` 和 `/static/`**。未登录访问页面 302 跳 `/login?next=...`，访问 `/api/*` 返回 `401 JSON`；合法请求把用户名写进 `request.state.username`，由 `menu.py` 的 `base_context()` 注入模板（`base.html` 右上角显示当前用户名与「退出登录」，不要再写死「研发人员」）。新增公开路由（如健康检查探针）时需显式加进中间件豁免名单
 
 backen 不做反向代理，**浏览器必须能直连上述地址**，否则 iframe 空白（页面本身仍正常渲染）。`134.175.151.196` 是任务/遥测/算力三个子系统的默认入口，`192.168.10.31` 是 lab 内网地址（同时也是本机网卡 IP）。
 

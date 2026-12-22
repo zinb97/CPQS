@@ -59,7 +59,7 @@ async def host_detail_page(instance: str, request: Request) -> HTMLResponse:
         "host_detail.html",
         {
             **base_context(request),
-            "title": f"主机 {instance} - 资源管控中心",
+            "title": "主机详情 - 资源管控中心",
             "instance": instance,
         },
     )

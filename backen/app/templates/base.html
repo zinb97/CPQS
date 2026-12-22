@@ -21,10 +21,10 @@
       </div>
       <div style="flex:1;"></div>
       <div class="header__user">
-        <div class="header__avatar">研</div>
+        <div class="header__avatar">{{ (current_user or 'U')[:1] | upper }}</div>
         <div class="header__user-info">
-          <span class="header__user-name">研发人员</span>
-          <span class="header__user-role">管理员</span>
+          <span class="header__user-name">{{ current_user or '用户' }}</span>
+          <a class="header__logout" href="/logout">退出登录</a>
         </div>
       </div>
     </header>

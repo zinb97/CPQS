@@ -3,15 +3,19 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
+from urllib.parse import quote
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 
+from app.auth import SESSION_COOKIE, verify_token
 from app.config import Settings
 from app.prometheus.client import PrometheusClient
 from app.prometheus.queries import load_cluster_locations
 from app.routers import api as api_router
+from app.routers import auth as auth_router
 from app.routers import dashboard as dashboard_router
 from app.routers import health as health_router
 from app.routers import resource as resource_router
@@ -53,12 +57,32 @@ def create_app() -> FastAPI:
     app.state.settings = settings
     app.state.templates = templates
 
+    # 登录保护：除 /login 与 /static 静态资源外，页面与 API 均需有效会话 Cookie。
+    # 未登录访问页面 302 跳 /login（带 next 回跳），访问 /api/* 返回 401 JSON。
+    @app.middleware("http")
+    async def login_required(request: Request, call_next):
+        path = request.url.path
+        if path == "/login" or path.startswith("/static/"):
+            return await call_next(request)
+
+        token = request.cookies.get(SESSION_COOKIE, "")
+        username = verify_token(token, settings)
+        if username:
+            request.state.username = username
+            return await call_next(request)
+
+        if path.startswith("/api/"):
+            return JSONResponse({"detail": "未登录或登录已过期"}, status_code=401)
+        target = path + (f"?{request.url.query}" if request.url.query else "")
+        return RedirectResponse(url=f"/login?next={quote(target, safe='')}", status_code=302)
+
     app.mount(
         "/static",
         StaticFiles(directory=BASE_DIR / "static"),
         name="static",
     )
 
+    app.include_router(auth_router.router)
     app.include_router(dashboard_router.router)
     app.include_router(shells_router.router)
     app.include_router(resource_router.router)

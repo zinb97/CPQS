@@ -50,7 +50,7 @@
     <div class="ru-panel-body" style="padding-bottom:14px;border-bottom:1px solid #f2f4f7;">
       <div class="ru-toolbar">
         <div class="ru-toolbar-left">
-          <input class="ru-input" id="nodeSearch" type="search" placeholder="搜索主机名或 ip:端口" aria-label="搜索节点">
+          <input class="ru-input" id="nodeSearch" type="search" placeholder="搜索主机名" aria-label="搜索节点">
           <select class="ru-select" id="typeFilter" aria-label="按主机类型筛选"></select>
           <select class="ru-select" id="healthFilter" aria-label="按在线状态筛选">
             <option value="">全部状态</option>
@@ -241,7 +241,7 @@
       if (fa === 'gpu' && (n.gpu_count || 0) <= 0) return false;
       if (fa === 'npu' && ((n.npu || {}).count || 0) <= 0) return false;
       if (q) {
-        const hay = ((n.hostname || '') + ' ' + (n.instance || '')).toLowerCase();
+        const hay = (n.hostname || '').toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -272,7 +272,7 @@
       const memCap = n.mem_used_bytes != null && n.mem_total_bytes != null
         ? `${fmtBytes(n.mem_used_bytes)} / ${fmtBytes(n.mem_total_bytes)}` : '';
       const tds = [
-        `<td><div class="ru-cell-main">${esc(name)}</div><div class="ru-cell-addr">${esc(inst)}</div></td>`,
+        `<td><div class="ru-cell-main">${esc(name)}</div></td>`,
         `<td>${typeBadge(n.system_type)}</td>`,
         `<td>${statusBadge(n.health || 'unknown', 'health')}</td>`,
         `<td>${usageBar(n.cpu_usage)}</td>`,
@@ -305,7 +305,7 @@
 
   function renderCompare(d) {
     const nodes = (d.nodes || []).slice();
-    const labels = nodes.map((n) => n.hostname || n.instance || '—');
+    const labels = nodes.map((n) => n.hostname || '—');
     if (!compareChart && typeof echarts !== 'undefined') {
       compareChart = new RU.ChartCard(document.getElementById('compareChartMount'), {
         title: '节点资源使用率对比',
@@ -321,8 +321,8 @@
     if (compareChart) {
       compareChart.cfg.categories = labels;
       compareChart.update([
-        { name: 'CPU 使用率', color: RU.SERIES_COLORS[0], points: nodes.map((n) => ({ label: n.hostname || n.instance, value: n.cpu_usage })) },
-        { name: '内存使用率', color: RU.SERIES_COLORS[1], points: nodes.map((n) => ({ label: n.hostname || n.instance, value: n.mem_usage })) },
+        { name: 'CPU 使用率', color: RU.SERIES_COLORS[0], points: nodes.map((n) => ({ label: n.hostname || '—', value: n.cpu_usage })) },
+        { name: '内存使用率', color: RU.SERIES_COLORS[1], points: nodes.map((n) => ({ label: n.hostname || '—', value: n.mem_usage })) },
       ]);
     } else {
       setHtml('compareChartMount', '<div class="ru-card ru-panel-body ru-dash">图表组件未加载</div>');

@@ -86,9 +86,10 @@ MENU_ITEMS: list[MenuItem] = [
 
 
 def base_context(request) -> dict:
-    """构造所有页面共享的模板上下文（菜单 + 当前路径）。"""
+    """构造所有页面共享的模板上下文（菜单 + 当前路径 + 当前登录用户）。"""
     return {
         "request": request,
         "menu_items": MENU_ITEMS,
         "current_path": request.url.path,
+        "current_user": getattr(request.state, "username", ""),
     }
