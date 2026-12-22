@@ -86,7 +86,7 @@ backen FastAPI :8000 (SSR + /api/metrics/*)
 
   推论：`qos_link_delay_ms` 恒定不变时，QoS 雷达的「时延」「抖动」两个维度**永远是满分**——它们现在评的是配置值，不是实测值。别当实测结果读。
 - **端口映射下的主机标识**：服务器大量共用同一批 IP（`134.175.151.196` / `101.34.209.104` / `62.234.30.254` / `36.137.29.152`），Prometheus `instance` 标签形如 `101.34.209.104:9111`，**只有端口能区分机器**。约定：界面主标识用**主机名**（`node_uname_info{nodename=...}`，由 `app/prometheus/targets.py` 的 `node_hostnames()` 解析；`api.py` 里的 `_node_hostnames()` 是薄封装，转发到同一个函数，**与 `/health` 端点同源，别再写一份**），`ip:port` 只作副标识；URL、路由、PromQL 一律用完整的 `ip:port`，只传裸 IP 有歧义（后端兜底会挑在线的那台，见 `api.py` 的 `_match_instance_by_ip`）。前端改 URL 时**不要剥掉端口**，否则会跳到同 IP 的另一台机器。
-- `backen/app/routers/shells.py` 的 `/network` 默认指向 `http://192.168.10.31:8080/`，与 QoSController 的 `--wsapi-port 8080` 是**同一 host:port**（该端口同时是 RYU WS 端口和 Web 可视化端口）。backen 不做代理，控制器没起来这个页面就是空白 iframe。四个壳的地址**都不写死在代码里**，而是放在 `Settings`（`SHELL_NETWORK_URL` / `SHELL_TASK_URL` / `SHELL_TELEMETRY_URL` / `SHELL_COMPUTE_URL`），请求时从 `app.state.settings` 取，改环境变量即生效。默认的 `192.168.10.31` 是**内网直连**地址，其余三个走 NAT 入口 `101.34.209.104`。**实测 `101.34.209.104:8080` 没有 frp 映射（连接不通）**，控制器的 8080 目前只有内网可达；外网访问 backen 时 `/network` 的 iframe 会空白，需先加 frpc 映射再把 `SHELL_NETWORK_URL` 指过去
+- `backen/app/routers/shells.py` 的 `/network` 默认指向 `http://192.168.10.31:8080/`，与 QoSController 的 `--wsapi-port 8080` 是**同一 host:port**（该端口同时是 RYU WS 端口和 Web 可视化端口）。backen 不做代理，控制器没起来这个页面就是空白 iframe。四个壳的地址**都不写死在代码里**，而是放在 `Settings`（`SHELL_NETWORK_URL` / `SHELL_TASK_URL` / `SHELL_TELEMETRY_URL` / `SHELL_COMPUTE_URL`），请求时从 `app.state.settings` 取，改环境变量即生效。默认的 `192.168.10.31` 是**内网直连**地址，其余三个默认走 `134.175.151.196` 的端口映射（`32000`/`39280`/`8765`，不是 `101.34.209.104`——`app/config.py` 里已改为后者）。**本机网卡 `enp0s31f6` 的 IP 就是 `192.168.10.31`**，所以在本机起 backen 时默认 `PROMETHEUS_URL=http://192.168.10.31:9090` 与 `SHELL_NETWORK_URL=http://192.168.10.31:8080/` 指向的就是本机的 Docker Prometheus 和本机的 ryu-manager，无需额外配环境变量。**实测 `101.34.209.104:8080` 没有 frp 映射（连接不通）**，控制器的 8080 目前只有内网可达；外网访问 backen 时 `/network` 的 iframe 会空白，需先加 frpc 映射再把 `SHELL_NETWORK_URL` 指过去
 - `prometheus/prometheus.yml` 里的 `scrape_configs` 决定了 `cluster` / `location` / `job` 标签的来源，**这些标签由 Prometheus 注入，collector 与控制器自己都不上报**。缺 `cluster` 标签会导致 `by(cluster)` 聚合（资源管控中心整套 `q_cluster_*` PromQL）返回空。
 - **仓库里的 `prometheus/prometheus.yml` 不是运行中的那份**——本机 Prometheus 跑在 Docker 容器里（`prom/prometheus`，`--config.file=/etc/prometheus/prometheus.yml`），容器把宿主机的 **`/opt/prometheus/prometheus.yml`** 挂载进去。两者内容基本一致（仅 job 顺序不同），但**改仓库那份对运行实例零影响**，改完必须同步到 `/opt/prometheus/prometheus.yml` 并 reload Prometheus（`POST http://127.0.0.1:9090/-/reload`）。另注意本机 `collector/metrics_exporter.py` 监听 9100，但两份配置都**没有**把 `127.0.0.1:9100` 列为抓取目标，所以本机这 80 核 / 125 GiB 不计入大屏
 - 指标名分裂是有意为之：主机/GPU 用 `node_exporter` / DCGM 标准命名，网络侧用 `qos_` 前缀自研命名。
@@ -120,7 +120,8 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 - `netSim/cmnet.py` 同理，是脚本而非包（无 `__init__.py`）。
 - **端口不要撞车**：QoSController 的 `--wsapi-port` 默认 **8080**（Web UI + REST + `/metrics` 全在这个端口），backen 用 **8000**。同机部署时 backen 若也起 8080 会直接 `address already in use`。backen 也**没有** systemd 单元 / crontab / nginx 反代，`deploy-tool/servers.json` 的 `tasks` 里也只有 `collector`——大屏目前靠手工启动
 - 多终端联调：终端 A 跑控制器，终端 B 跑 `sudo python3 cmnet.py --controller-ip 127.0.0.1`。
-- `backen` 也能 `python -m app.main`（自带 `uvicorn.run(reload=True)`）。
+- `backen` 也能 `python -m app.main`（自带 `uvicorn.run(reload=True)`），**但 `app/main.py` 的 `__main__` 把端口写死成了 `8080`**——同机跑 ryu-manager 时会直接撞 8080，请改用上面的 `uvicorn app.main:app --port 8000`（或先改 `main.py`）。
+- **本机当前常驻运行的 4 个服务**（改代码联调前先知道它们在跑）：collector（`:9100`）、backen（`uvicorn app.main:app --host 0.0.0.0 --port 8000`，cwd 为 `backen/`，**未开 `--reload`**，改后端 Python 代码后必须重启该进程才生效）、ryu-manager（`:8080`，Python 3.8，参数 `QoSController.py ofctl_rest.py --wsapi-port 8080 --observe-links`）、Docker Prometheus（`:9090`，另同机还跑着 Grafana `:3000` 容器）。手动启动写出的日志/PID 在根目录 `logs/`、`.run/` 与各子目录的 `nohup.out`（均已 `.gitignore`）。
 
 ## 根目录的杂项（不要修改或引用）
 
@@ -133,8 +134,8 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
   - **`--wsapi-port` 不是控制器自己的参数**——`QoSController.py` 里没有 argparse，它是 `ryu-manager`（`ryu/app/wsgi.py`）的选项，默认 8080。所以 `/metrics`、Web UI、REST 全在这个 ryu-manager 端口上
   - **`QoSController/algo/` 是纯函数包**（`routing.py` 多目标加权 Dijkstra / `predict.py` EWMA+最小二乘趋势预测 / `deterministic.py`），与 ryu 解耦，控制器按 `ALGO_AVAILABLE` 可选导入、缺失时优雅降级。`QoSController/CLAUDE.md` **没有收录这个目录**
   - **`QoSController/CLAUDE.md` 有两处过时**：它声称存在 `app/` 目录（`ofctl_rest.py` 依赖之），实际 `ofctl_rest.py` 直接 import `ryu.lib.ofctl_v1_*`，仓库里没有 `app/`；它的 DPID 格式串 `00000000{L1}{L2:02x}0001` 只有 15 个 hex，而代码实际产出 16 个（`00000000{level:02x}{idx:02x}0001`，level 占 2 位）
-- `.claude/` — Claude Code 配置（`settings.json` 强制全程简体中文回复），已 `.gitignore`
-- `.idea/` — PyCharm 项目配置（已 `.gitignore`）
+- `.claude/` — Claude Code 本地配置目录，`/.claude/` 在 `.gitignore` 中；**本 checkout 当前并不存在该目录**（不要假设里面有强制中文的 `settings.json`），但本项目文档与注释均使用简体中文
+- `.idea/`、`logs/`、`.run/`、`tests/`（空目录） — 均非业务代码（`tests/` 未被 gitignore 但目前为空）
 
 ## collector/ 架构要点
 
@@ -192,6 +193,7 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 
 ## backen/ 架构要点
 
+- `app/menu.py` — 侧边栏菜单 `MENU_ITEMS`（6 个一级入口）与 `base_context(request)`（注入 `menu_items`/`current_path` 等所有页面共享的模板上下文）。所有页面路由都调 `base_context()`，改侧边栏名称/路径/增删一级菜单只改这一个文件。
 - 路由分层：
   - `routers/dashboard.py` — `GET /`
   - `routers/resource.py` — 资源管控中心**原生页面**（`/resource` 重定向到 `/resource/clusters`，另有 cluster/host 详情页）
@@ -237,6 +239,7 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 ## netSim/ 架构要点
 
 - `cmnet.py` 是 CMNetTopo（继承 `mininet.topo.Topo`）+ `run_cmnet()` 启动脚本，**不是 Python 包**
+- 同目录的 `netSim.py` 与 `QoSController/netSim.py` **内容逐字节相同**（另一套双交换机/环形/电信骨干拓扑脚本），别把它和 `cmnet.py` 混淆；`netSim/README.md` 只描述了 `cmnet.py`
 - 拓扑 4 级：L1 超级核心 (3 节点全互联) → L2 大区中心 (5 节点 pentagon 环) → L3 省网核心 (5/10/23/31 省按 `--scale`) → L4 城域接入 (树形，depth × width 由 `--prov-depth`/`--prov-width` 控制)
 - DPID 统一 16 hex（`00000000{L:02x}{idx:06x}`），由 `_dpid(level, idx)` 工具函数生成；idx 编码见该函数 docstring（L1/L2/L3 为 `(super_idx|region_idx|prov_idx << 16) | 1`，L4 为 `(prov_idx << 16) | (depth << 8) | pos`）。**注意 `cmnet.py` 模块顶部 docstring 里写的 `00000000{L:02x}{idx:02x}0001` 是过时的**（那是控制器侧 `netSim.py` 的格式，且少一位），以 `_dpid()` 实现为准
 - 历史上为适配 Mininet 2.3+/3.x 修过 4 类致命问题（`pairs` 用错 region code、`addSwitch()` 返回值类型、Metro 层 DPID 只 14 hex、`province_to_parent` 缺 'bj'/'sh'）。详见 `netSim/README.md` 的「2026-10 重构修复记录」——改拓扑构造逻辑前先读，避免重新踩坑
@@ -318,12 +321,12 @@ python3 deploy-tool/deploy.py status --all   # 只读：查远端后台任务状
 | `REQUEST_TIMEOUT_S` | `3.0` | 单次 Prometheus 查询超时 |
 | `NETWORK_RATED_MBPS` | `1000.0` | 网络额定带宽，QoS 雷达「带宽余量」维度的基准 |
 | `SHELL_NETWORK_URL` | `http://192.168.10.31:8080/` | `/network` 壳的 iframe 地址（QoSController Web UI，**内网直连地址**） |
-| `SHELL_TASK_URL` | `http://101.34.209.104:32000/cluster-manage` | `/task` 壳的 iframe 地址 |
-| `SHELL_TELEMETRY_URL` | `http://101.34.209.104:39280/pages/vis.html` | `/telemetry` 壳的 iframe 地址 |
-| `SHELL_COMPUTE_URL` | `http://101.34.209.104:8765` | `/compute` 壳的 iframe 地址 |
+| `SHELL_TASK_URL` | `http://134.175.151.196:32000/cluster-manage` | `/task` 壳的 iframe 地址 |
+| `SHELL_TELEMETRY_URL` | `http://134.175.151.196:39280/pages/vis.html` | `/telemetry` 壳的 iframe 地址 |
+| `SHELL_COMPUTE_URL` | `http://134.175.151.196:8765` | `/compute` 壳的 iframe 地址 |
 | `HEALTH_PROBE_SAMPLES` | `3` | `/health` 页面每台服务器采样次数（取中位数） |
 
-backen 不做反向代理，**浏览器必须能直连上述地址**，否则 iframe 空白（页面本身仍正常渲染）。`101.34.209.104` 是 NAT 后的统一入口，`192.168.10.31` 只在 lab 内网可达。
+backen 不做反向代理，**浏览器必须能直连上述地址**，否则 iframe 空白（页面本身仍正常渲染）。`134.175.151.196` 是任务/遥测/算力三个子系统的默认入口，`192.168.10.31` 是 lab 内网地址（同时也是本机网卡 IP）。
 
 ## 常见任务
 
