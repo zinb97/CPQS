@@ -1,6 +1,13 @@
 {% extends "resource_base.html" %}
 
 {% block resource_content %}
+<style>
+  #kTypes { margin-top: 4px; }
+  #kTypes .kt-line { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+  #kTypes .kt-item { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; flex: 0 0 auto; }
+
+  #kTypes .kt-num { font-size: 11px; color: var(--ru-ink-2); font-variant-numeric: tabular-nums; }
+</style>
 <div class="res-ui">
   <div>
     <div class="ru-crumb">
@@ -20,6 +27,11 @@
 
   <!-- 全局概览 -->
   <div class="ru-kpi-grid">
+    <div class="ru-kpi">
+      <div class="ru-kpi-top"><span>覆盖省份数</span></div>
+      <div class="ru-kpi-value" id="kProvinceCount">—</div>
+      <div class="ru-kpi-sub" id="kProvinceSub">—</div>
+    </div>
     <div class="ru-kpi">
       <div class="ru-kpi-top"><span>集群总数</span></div>
       <div class="ru-kpi-value" id="kClusterCount">—</div>
@@ -41,9 +53,8 @@
       <div class="ru-kpi-sub" id="kFlopsSub">—</div>
     </div>
     <div class="ru-kpi">
-      <div class="ru-kpi-top"><span>节点形态分布（已上报）</span></div>
-      <div id="kTypes" style="display:flex;gap:8px;flex-wrap:wrap;margin-top:4px;"><span class="ru-dash">—</span></div>
-      <div class="ru-kpi-sub" id="kTypesSub">物理机 / 虚拟机 / 开发板</div>
+      <div class="ru-kpi-top"><span>节点形态分布</span></div>
+      <div id="kTypes"><span class="ru-dash">—</span></div>
     </div>
   </div>
 
@@ -161,6 +172,14 @@
     setHtml('kClusterCount', n ? `<span>${n}</span><span class="unit">个</span>` : dash());
     setText('kClusterSub', n ? `运行正常 ${healthy} 个 · 其他状态 ${nonOk} 个` : '—');
 
+    const provList = [];
+    allItems.forEach((c) => {
+      const p = (c.province || '').trim();
+      if (p && !provList.includes(p)) provList.push(p);
+    });
+    setHtml('kProvinceCount', provList.length ? `<span>${provList.length}</span><span class="unit">个</span>` : dash());
+    setText('kProvinceSub', provList.length ? provList.join('、') : '—');
+
     const online = allItems.reduce((s, c) => s + (c.online_nodes || 0), 0);
     const total = allItems.reduce((s, c) => s + (c.total_nodes || 0), 0);
     const rate = total > 0 ? (online / total) * 100 : null;
@@ -187,7 +206,7 @@
       return acc;
     }, { physical: 0, virtual: 0, board: 0 });
     if (th.physical + th.virtual + th.board > 0) {
-      setHtml('kTypes', `<div style="display:flex;gap:8px;flex-wrap:wrap">${typeBadge('physical')}×${th.physical} ${typeBadge('virtual')}×${th.virtual} ${typeBadge('board')}×${th.board}</div>`);
+      setHtml('kTypes', `<div class="kt-line">${[['physical', th.physical], ['virtual', th.virtual], ['board', th.board]].map(([k, n]) => `<span class="kt-item">${typeBadge(k)}<span class="kt-num">×${n}</span></span>`).join('')}</div>`);
     } else {
       setHtml('kTypes', dash());
     }

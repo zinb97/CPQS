@@ -907,7 +907,7 @@
     if (listEl) {
       const links = net.top_loss_links || [];
       const over = net.loss_over_1pct;
-      const head = `<div class="ll-head"><span>链路（源 → 宿）· 丢包率 Top5</span><span>${over != null ? `丢包>1%：${over} 条 · ` : ''}右列为配置时延</span></div>`;
+      const head = `<div class="ll-head"><span>链路（源 → 宿）· 丢包率 Top5</span><span>${over != null ? `丢包>1%：${over} 条` : ''}</span></div>`;
       const rows = links.length ? links.map((l) => {
         const loss = l.loss;
         const col = loss > 1 ? '#ff5c7a' : loss > 0.1 ? '#fbbf24' : '#10d9a0';
