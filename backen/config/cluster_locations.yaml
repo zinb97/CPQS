@@ -14,10 +14,6 @@ clusters:
     name: 沈阳
     province: 辽宁省
     location: [123.4, 41.8]
-  - id: zhuzhou
-    name: 株洲
-    province: 湖南省
-    location: [113.1, 27.8]
   - id: guidian
     name: 桂电
     province: 桂林省
@@ -31,6 +27,6 @@ clusters:
     province: 广东省
     location: [113.26, 23.13]
   - id: orangePI
-    name: 边缘计算节点
+    name: 边缘节点
     province: 湖南省
-    location: [113.6, 29.4]
+    location: [113.6, 28.4]

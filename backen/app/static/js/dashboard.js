@@ -222,7 +222,7 @@
   let provinceBBox = null;
 
   // 相邻集群标签防重叠微调（只调标签位置，不改经纬度坐标）
-  const LABEL_POS = { keda: 'left', zhuzhou: 'bottom', changsha: 'right', orangePI: 'top' };
+  const LABEL_POS = { keda: 'left', changsha: 'right', orangePI: 'top' };
 
   function visibleClusters() {
     if (currentMap === 'china') return allClusters;

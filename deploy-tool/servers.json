@@ -139,7 +139,15 @@
       "name": "nj2",
       "host": "1.13.160.106",
       "port": 6001,
-      "user": "user1"
+      "user": "user1",
+      "tasks": {
+        "collector": {
+          "env": {
+            "PYTHONUNBUFFERED": "1",
+            "LD_PRELOAD": "/usr/lib/x86_64-linux-gnu/libnvidia-ml.so.550.54.14"
+          }
+        }
+      }
     }
   ]
 }

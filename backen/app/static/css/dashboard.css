@@ -504,7 +504,27 @@
 .legend-dot.alert { background: var(--red); box-shadow: 0 0 6px var(--red); }
 
 /* ===== 集群实时运行表 ===== */
-.cluster-table-wrap { overflow-y: auto; }
+.cluster-table-wrap {
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(51, 140, 237, 0.35) rgba(8, 22, 46, 0.3);
+}
+/* 大屏暗色细滚动条：覆盖 base.css 的浅色全局滚动条（8px 亮底亮滑块在暗色面板上过于突兀） */
+.dashboard-screen .cluster-table-wrap::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+.dashboard-screen .cluster-table-wrap::-webkit-scrollbar-track {
+  background: rgba(8, 22, 46, 0.3);
+  border-radius: 3px;
+}
+.dashboard-screen .cluster-table-wrap::-webkit-scrollbar-thumb {
+  background: rgba(51, 140, 237, 0.35);
+  border-radius: 3px;
+}
+.dashboard-screen .cluster-table-wrap::-webkit-scrollbar-thumb:hover {
+  background: rgba(56, 189, 248, 0.65);
+}
 .ds-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .ds-table thead th {
   text-align: left;
