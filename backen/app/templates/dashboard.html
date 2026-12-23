@@ -83,11 +83,11 @@
         <div class="panel">
           <i class="corner tl"></i><i class="corner tr"></i><i class="corner bl"></i><i class="corner br"></i>
           <div class="panel-header">
-            <div class="panel-title">主机形态分布</div>
-            <div class="panel-tag">在线 / 总数</div>
+            <div class="panel-title">集群实时负载排行</div>
+            <div class="panel-tag">CPU 利用率</div>
           </div>
-          <div class="panel-body" id="hostTypePanel">
-            <div class="ds-empty">加载主机形态…</div>
+          <div class="panel-body">
+            <div id="chartLoadRank" class="chart"></div>
           </div>
         </div>
       </div>
@@ -139,11 +139,10 @@
                   <th>CPU</th>
                   <th>内存</th>
                   <th>FP64 峰值算力</th>
-                  <th>形态构成</th>
                 </tr>
               </thead>
               <tbody id="clusterBriefBody">
-                <tr><td colspan="7" class="ds-table-empty">加载中…</td></tr>
+                <tr><td colspan="6" class="ds-table-empty">加载中…</td></tr>
               </tbody>
             </table>
           </div>

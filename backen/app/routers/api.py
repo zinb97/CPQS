@@ -903,6 +903,9 @@ async def clusters(request: Request) -> JSONResponse:
 
     # 并发拉取每个集群的聚合指标（无集群则跳过）
     cids = list(cluster_meta.keys())
+    if not cids and total_by_cluster:
+        # 元数据文件异常为空时的优雅降级：按 Prometheus 实际 cluster 标签展示，避免列表全空
+        cids = sorted(total_by_cluster.keys())
     extra_prom, prom_results = await asyncio.gather(
         asyncio.gather(
             _safe_query(request, "count by (cluster, type) (node_system_type)"),
@@ -962,7 +965,8 @@ async def clusters(request: Request) -> JSONResponse:
 
     items: list[dict[str, Any]] = []
     cluster_flops = await _cluster_flops(request)
-    for idx, (cid, meta) in enumerate(cluster_meta.items()):
+    for idx, cid in enumerate(cids):
+        meta = cluster_meta.get(cid, {})
         row = prom_results[idx] if idx < len(prom_results) else None
         total = total_by_cluster.get(cid, 0)
         online = online_by_cluster.get(cid, 0)

@@ -99,7 +99,7 @@
 
   // ===== 网页全屏（隐藏 base.html chrome） =====
   function resizeAllCharts() {
-    [mapChart, rankChart, trafficChart, qosChart].forEach((c) => { if (c) c.resize(); });
+    [mapChart, rankChart, loadRankChart, trafficChart, qosChart].forEach((c) => { if (c) c.resize(); });
   }
   function getAppLayout() { return document.querySelector('.app-layout'); }
   function isWebFullscreen() {
@@ -535,19 +535,14 @@
     const tb = $('#clusterBriefBody');
     if (!tb) return;
     if (!lastClusters.length) {
-      tb.innerHTML = '<tr><td colspan="7" class="ds-table-empty">暂无集群数据</td></tr>';
+      tb.innerHTML = '<tr><td colspan="6" class="ds-table-empty">暂无集群数据</td></tr>';
+      renderLoadRankChart();
       return;
     }
     const sorted = lastClusters.slice().sort((a, b) => ((b.flops_peak || {}).fp64 || 0) - ((a.flops_peak || {}).fp64 || 0));
     tb.innerHTML = sorted.map((c) => {
       const sk = statusKey(c.status);
       const col = STATUS_COLOR[sk];
-      const ht = c.host_types || {};
-      const shape = [
-        ht.physical > 0 ? `物${ht.physical}` : '',
-        ht.virtual > 0 ? `虚${ht.virtual}` : '',
-        ht.board > 0 ? `板${ht.board}` : '',
-      ].filter(Boolean).join(' · ') || '—';
       return `<tr data-cid="${esc(c.id)}" title="点击查看 ${esc(c.name)} 集群详情">
         <td><span style="font-weight:600;color:#f8fafc">${esc(c.name || c.id)}</span> <span style="color:#6884ad;font-size:11px;margin-left:3px">${esc(c.province || '')}</span></td>
         <td><span class="ds-status-pill" style="color:${col}"><i style="background:${col}"></i>${esc(CLUSTER_STATUS_LABEL[c.status] || '未知')}</span></td>
@@ -555,7 +550,6 @@
         <td>${miniPct(c.cpu_usage)}</td>
         <td>${miniPct(c.mem_usage)}</td>
         <td style="color:#67e8f9">${fmtFlops((c.flops_peak || {}).fp64)}</td>
-        <td style="color:#a8c3e8;font-size:11px">${esc(shape)}</td>
       </tr>`;
     }).join('');
     tb.querySelectorAll('tr[data-cid]').forEach((tr) => {
@@ -563,6 +557,7 @@
         location.href = '/resource/clusters/' + encodeURIComponent(tr.getAttribute('data-cid'));
       });
     });
+    renderLoadRankChart();
   }
 
   // ===== 集群 FP64 算力排行（横向条形，单色序列 + 末端数值直标） =====
@@ -649,35 +644,75 @@
     </div>`;
   }
 
-  // ===== 主机形态分布（node_system_type） =====
-  function renderHostTypes() {
-    const el = $('#hostTypePanel');
-    if (!el) return;
-    const nt = (lastScreen && lastScreen.node_types) || null;
-    if (!nt) {
-      el.innerHTML = '<div class="ds-empty">加载主机形态…</div>';
-      return;
-    }
-    const rows = [
-      { key: 'physical', label: '物理机', col: '#338ced' },
-      { key: 'virtual', label: '虚拟机', col: '#e76624' },
-      { key: 'board', label: '开发板', col: '#00a888' },
-      { key: 'unknown', label: '未识别', col: '#64748b' },
-    ];
-    const items = rows.map((r) => Object.assign({}, r, { total: (nt[r.key] || {}).total || 0, online: (nt[r.key] || {}).online || 0 }));
-    const sum = items.reduce((s, x) => s + x.total, 0);
-    const barHtml = sum > 0
-      ? items.filter((x) => x.total > 0).map((x) => `<div class="ht-seg" style="width:${(x.total / sum) * 100}%;background:${x.col}" title="${x.label}: ${x.total} 台"></div>`).join('')
-      : '';
-    const listHtml = items.filter((x) => x.key !== 'unknown' || x.total > 0).map((x) => `<div class="ht-row">
-      <span class="ht-name"><i class="cb-swatch" style="background:${x.col}"></i>${x.label}</span>
-      <span class="ht-total">${sum > 0 || nt[x.key] ? x.total : '—'}</span>
-      <span class="ht-online">在线 ${x.online}</span>
-    </div>`).join('');
-    el.innerHTML = `<div style="display:flex;flex-direction:column;justify-content:center;height:100%;">
-      <div class="ht-bar">${barHtml}</div>
-      <div class="ht-rows">${listHtml}</div>
-    </div>`;
+  // ===== 集群实时负载排行（CPU 利用率，与上方静态峰值算力排行互补） =====
+  let loadRankChart = null;
+  function renderLoadRankChart() {
+    const el = $('#chartLoadRank');
+    if (!el || typeof echarts === 'undefined') return;
+    if (!loadRankChart) loadRankChart = echarts.init(el);
+
+    // 确定性排序：有 CPU 数据的按 CPU 降序在前，离线/未采集集群排末尾单独标注「离线」
+    const sorted = (lastClusters || []).slice().sort((a, b) => {
+      const va = isNil(a.cpu_usage) ? -1 : a.cpu_usage;
+      const vb = isNil(b.cpu_usage) ? -1 : b.cpu_usage;
+      if (vb !== va) return vb - va;
+      return String(a.name || a.id || '').localeCompare(String(b.name || b.id || ''));
+    });
+    const names = sorted.map((c) => (c.name || c.id || '—') + (c.province ? ` ${c.province}` : ''));
+    const vals = sorted.map((c) => (isNil(c.cpu_usage) ? 0 : Number(c.cpu_usage)));
+    const hasAny = sorted.some((c) => !isNil(c.cpu_usage));
+
+    loadRankChart.setOption({
+      backgroundColor: 'transparent',
+      tooltip: Object.assign({}, TOOLTIP_DARK, {
+        trigger: 'item',
+        formatter: (p) => {
+          const c = sorted[p.dataIndex];
+          if (!c) return '';
+          if (isNil(c.cpu_usage)) {
+            return `<b>${esc(c.name)}</b><br/>当前状态：离线 / 未采集到指标`;
+          }
+          const memTxt = isNil(c.mem_usage) ? '—' : Number(c.mem_usage).toFixed(1) + '%';
+          return `<b>${esc(c.name)}</b>（${esc(c.province || '—')}）<br/>CPU 利用率：${Number(c.cpu_usage).toFixed(1)}%<br/>内存利用率：${memTxt}<br/>在线节点：${c.online_nodes != null ? c.online_nodes : 0}/${c.total_nodes != null ? c.total_nodes : 0}`;
+        },
+      }),
+      grid: { left: 6, right: 54, top: 6, bottom: 2, containLabel: true },
+      xAxis: {
+        type: 'value', show: false, min: 0,
+        max: vals.length ? Math.max(Math.max(...vals) * 1.15, 10) : 100,
+      },
+      yAxis: {
+        type: 'category', inverse: true, data: names,
+        axisLine: { show: false }, axisTick: { show: false },
+        axisLabel: {
+          color: '#cfe5ff', fontSize: 12,
+          formatter: (val, idx) => (sorted[idx] && isNil(sorted[idx].cpu_usage)) ? `{off|${val}}` : val,
+          rich: { off: { color: '#6884ad', fontSize: 12 } },
+        },
+      },
+      graphic: hasAny ? [] : [{
+        type: 'text', left: 'center', top: 'middle',
+        style: { text: '暂无负载数据', fill: '#6884ad', fontSize: 12 },
+      }],
+      series: [{
+        type: 'bar',
+        data: sorted.map((c) => ({
+          value: isNil(c.cpu_usage) ? 0 : Number(c.cpu_usage),
+          itemStyle: isNil(c.cpu_usage)
+            ? { color: 'rgba(100, 116, 139, 0.18)', borderRadius: [0, 4, 4, 0] }
+            : { color: '#338ced', borderRadius: [0, 4, 4, 0] },
+        })),
+        barMaxWidth: 11,
+        label: {
+          show: true, position: 'right', distance: 6, fontSize: 11,
+          color: '#e6f1ff',
+          formatter: (p) => {
+            const c = sorted[p.dataIndex];
+            return (c && !isNil(c.cpu_usage)) ? Number(c.cpu_usage).toFixed(1) + '%' : '';
+          },
+        },
+      }],
+    }, true);
   }
 
   // ===== 24h 网络流量折线 =====
@@ -853,7 +888,6 @@
       if (!r.ok) throw new Error('HTTP ' + r.status);
       lastScreen = await r.json();
       renderComputeBreakdown();
-      renderHostTypes();
       renderLinkCp();
       renderKpis(); // 更新 KPI 副行里的 FP32 / CPU FP64 / 集群数
       // 骨干带宽利用率（实测占用 / OVS 额定速率）

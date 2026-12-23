@@ -1,10 +1,13 @@
 """PromQL 常量与集群元数据加载。"""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+logger = logging.getLogger(__name__)
 
 
 # ===== Dashboard 9 个指标卡 =====
@@ -391,9 +394,13 @@ def load_cluster_locations(path: str | Path) -> dict[str, dict[str, Any]]:
     """
     p = Path(path)
     if not p.exists():
+        logger.warning("集群元数据文件不存在: %s（集群列表/地图元数据将为空）", p)
         return {}
     try:
         data = yaml.safe_load(p.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError:
+    except yaml.YAMLError as e:
+        logger.warning("集群元数据 YAML 解析失败（文件 %s，错误: %s）——请检查冒号后是否有空格、缩进是否正确", p, e)
         return {}
-    return {c["id"]: c for c in data.get("clusters", []) if "id" in c}
+    clusters = {c["id"]: c for c in data.get("clusters", []) if isinstance(c, dict) and "id" in c}
+    logger.info("已加载集群元数据 %d 个（%s）: %s", len(clusters), p, ",".join(clusters.keys()))
+    return clusters

@@ -51,6 +51,7 @@ class Settings:
     #   - 192.168.10.31 是实验室内部直连地址，只有内网可达
     # 换环境（内外网、端口映射变更）时用对应的环境变量覆盖，不要改代码。
     shell_network_url: str = "http://192.168.10.31:8080/"
+    # shell_network_url: str = "http://62.234.30.254:8080/"
     shell_task_url: str = "http://134.175.151.196:32000/cluster-manage"
     shell_telemetry_url: str = "http://134.175.151.196:39280/pages/vis.html"
     shell_compute_url: str = "http://134.175.151.196:8765"

@@ -13,7 +13,8 @@
     "sy": ["L2", "L3", "sy1", "sy2", "sy3", "sy4"],
     "sy1": ["sy1", "sy2", "sy3", "sy4"],
     "bpi": ["bpi1", "bpi2"],
-    "cs": ["cs1", "cs2", "cs3", "cs4"]
+    "cs": ["cs1", "cs2", "cs3", "cs4"],
+    "nj": ["nj1", "nj2"]
   },
   "tasks": {
     "collector": {
@@ -127,6 +128,18 @@
       "host": "36.137.29.152",
       "port": 6003,
       "user": "chenyuansheng"
+    },
+    {
+      "name": "nj1",
+      "host": "1.13.160.106",
+      "port": 6000,
+      "user": "user1"
+    },
+    {
+      "name": "nj2",
+      "host": "1.13.160.106",
+      "port": 6001,
+      "user": "user1"
     }
   ]
 }

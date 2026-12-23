@@ -409,29 +409,6 @@
   white-space: nowrap;
 }
 
-/* ===== 主机形态面板 ===== */
-.ht-bar {
-  display: flex;
-  height: 9px;
-  border-radius: 5px;
-  overflow: hidden;
-  gap: 2px;
-  background: rgba(255, 255, 255, 0.06);
-  margin-bottom: 10px;
-}
-.ht-seg { height: 100%; }
-.ht-rows { display: flex; flex-direction: column; gap: 7px; }
-.ht-row {
-  display: grid;
-  grid-template-columns: 1fr auto auto;
-  align-items: center;
-  gap: 10px;
-  font-size: 12px;
-}
-.ht-name { display: flex; align-items: center; gap: 7px; color: var(--ink); }
-.ht-total { color: #f8fafc; font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; }
-.ht-online { color: var(--muted); font-size: 11px; min-width: 66px; text-align: right; font-variant-numeric: tabular-nums; }
-
 /* ===== 地图面板 ===== */
 .dashboard-screen .map-panel {
   display: grid;

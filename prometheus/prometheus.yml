@@ -19,35 +19,6 @@ scrape_configs:
     static_configs:
       - targets: ["192.168.10.31:8080"]
 
-  - job_name: 'node-changsha-cluster'
-    static_configs:
-      - targets:
-          - '36.137.29.152:9100'
-          - '36.137.29.152:9101'
-          - '36.137.29.152:9102'
-          - '36.137.29.152:9103'
-        labels:
-          cluster: 'changsha'
-          location: "changsha"
-
-  - job_name: 'node-zhuzhou-cluster'
-    static_configs:
-      - targets:
-          - '134.175.151.196:9112'
-          - '134.175.151.196:9113'
-        labels:
-          cluster: 'zhuzhou'
-          location: "zhuzhou"
-
-  - job_name: 'node-orangePI-cluster'
-    static_configs:
-      - targets:
-          - '62.234.30.254:9151'
-          - '62.234.30.254:9152'
-        labels:
-          cluster: 'orangePI'
-          location: "changsha"
-
   - job_name: 'node-keda-cluster'
     static_configs:
       - targets:
@@ -77,3 +48,41 @@ scrape_configs:
         labels:
           cluster: 'shenyang'
           location: "shenyang"
+
+  - job_name: 'node-orangePI-cluster'
+    static_configs:
+      - targets:
+          - '62.234.30.254:9151'
+          - '62.234.30.254:9152'
+        labels:
+          cluster: 'orangePI'
+          location: "changsha"
+
+  - job_name: 'node-changsha-cluster'
+    static_configs:
+      - targets:
+          - '36.137.29.152:9100'
+          - '36.137.29.152:9101'
+          - '36.137.29.152:9102'
+          - '36.137.29.152:9103'
+        labels:
+          cluster: 'changsha'
+          location: "changsha"
+
+  - job_name: 'node-nanjing-cluster'
+    static_configs:
+      - targets:
+          - '1.13.160.106:9100'
+          - '1.13.160.106:9101'
+        labels:
+          cluster: 'nanjing'
+          location: "jiangsu"
+
+  - job_name: 'node-guangzhou-cluster'
+    static_configs:
+      - targets:
+          - '134.175.151.196:9112'
+          - '134.175.151.196:9113'
+        labels:
+          cluster: 'guangzhou'
+          location: "guangdong"

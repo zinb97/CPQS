@@ -22,7 +22,15 @@ clusters:
     name: 桂电
     province: 桂林省
     location: [110.3, 25.3]
+  - id: nanjing
+    name: 南京
+    province: 江苏省
+    location: [118.78, 32.04]
+  - id: guangzhou
+    name: 广州
+    province: 广东省
+    location: [113.26, 23.13]
   - id: orangePI
-    name: 香橙派
+    name: 边缘计算节点
     province: 湖南省
     location: [113.6, 29.4]
