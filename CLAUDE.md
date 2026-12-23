@@ -132,10 +132,11 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
 - `QoSController/` — git 子模块（见上表）。**允许直接修改**（2026-11 起取消「改动应在上游仓库做」的限制）：控制器侧的指标口径、采集方式需要与 backen 同步改，分两处维护成本高于收益。改动后 `git status` 会显示 `QoSController` 为 modified 属正常；需要同步到上游时在子模块目录内单独提交。**本 checkout 中子模块已初始化**（`git submodule status` 有输出，目录内含 `QoSController.py` / `ofctl_rest.py` / `controllers/` 等文件），需要上游文件时可直接读；若显示 `-`（未初始化）才需 `git submodule update --init`
   - **控制器跑在 Python 3.8**（`/usr/bin/python3.8 /usr/local/bin/ryu-manager`，不是系统默认的 3.10）。3.8 不支持 `float | None` 语法，写类型标注要用 `Optional[float]`；`ryu`/`eventlet` 在 3.10 下也装不起来（`collections.MutableMapping` 已移除），**改控制器代码必须用 3.8 验证**。注意 3.8 这条约束**在子模块内没有任何记录**（无 shebang、无文档声明），依据全在子模块外：`ryu-manager` 的 shebang 与 `ryu` 装在 `/usr/local/lib/python3.8/dist-packages/`
   - **`--wsapi-port` 不是控制器自己的参数**——`QoSController.py` 里没有 argparse，它是 `ryu-manager`（`ryu/app/wsgi.py`）的选项，默认 8080。所以 `/metrics`、Web UI、REST 全在这个 ryu-manager 端口上
-  - **`QoSController/algo/` 是纯函数包**（`routing.py` 多目标加权 Dijkstra / `predict.py` EWMA+最小二乘趋势预测 / `deterministic.py`），与 ryu 解耦，控制器按 `ALGO_AVAILABLE` 可选导入、缺失时优雅降级。`QoSController/CLAUDE.md` **没有收录这个目录**
+  - **`QoSController/algo/` 是纯函数包**（`routing.py` 多目标加权 Dijkstra / `predict.py` EWMA+最小二乘趋势预测 / `deterministic.py` / **`optimize.py` 业务服务质量持续优化决策**：健康评分、有界水填充权重自适应、LB 参数微调、回滚判定与配置校验），与 ryu 解耦，控制器按 `ALGO_AVAILABLE` 可选导入、缺失时优雅降级（`optimize.py` 另有独立的 `OPT_ALGO_AVAILABLE` 守护）。`QoSController/CLAUDE.md` **没有收录这个目录**
+  - **「业务服务质量持续优化」闭环引擎**（2026-12 新增）：闭环状态机与后台慢环在 `QoSController.py`（`run_optimization_cycle`，支持手动 `step` 或 `start` 后台自动循环），REST 在 `controllers/OptimizationController.py`（`/optimization/status|config|start|stop|step|history|rules|lb`），另有只读多模式选路对照接口 `GET /routing/path?src=&dst=&mode=smart|hop|latency|...`。控制器默认 `opt_enabled=False` 不自动干预既有业务；指标新增 `qos_opt_*` 与 `qos_lb_high_watermark`。**改这里必须保持 Python 3.8 语法兼容并用 `/usr/bin/python3.8 -m py_compile` 验证**；本机 `minexec`/`tc`/`ovs-vsctl` 已配 NOPASSWD sudo，测试可用 `sudo -n` 进命名空间打流/注 netem（但**绝不要调 `/stats/flowentry/clear`**——会误删 table-miss 导致全网转发断流）
   - **`QoSController/CLAUDE.md` 有两处过时**：它声称存在 `app/` 目录（`ofctl_rest.py` 依赖之），实际 `ofctl_rest.py` 直接 import `ryu.lib.ofctl_v1_*`，仓库里没有 `app/`；它的 DPID 格式串 `00000000{L1}{L2:02x}0001` 只有 15 个 hex，而代码实际产出 16 个（`00000000{level:02x}{idx:02x}0001`，level 占 2 位）
 - `.claude/` — Claude Code 本地配置目录，`/.claude/` 在 `.gitignore` 中；**本 checkout 当前并不存在该目录**（不要假设里面有强制中文的 `settings.json`），但本项目文档与注释均使用简体中文
-- `.idea/`、`logs/`、`.run/`、`tests/`（空目录） — 均非业务代码（`tests/` 未被 gitignore 但目前为空）
+- `.idea/`、`logs/`、`.run/`（已 `.gitignore`） — 非业务代码；`tests/` **现在是业务服务质量持续优化测试目录**（含测试大纲 12/13/14 共 15 个子测试脚本、`业务服务质量持续优化测试报告.md`/`.html`、`results/` 原始测量 JSON 与 `run_all_tests.py` 一键复现脚本）
 
 ## collector/ 架构要点
 
