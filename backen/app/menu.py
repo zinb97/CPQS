@@ -69,6 +69,19 @@ _COMPUTE_SVG = (
     '<line x1="1" y1="14" x2="4" y2="14"/>'
     "</svg>"
 )
+_CONFIG_SVG = (
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">'
+    '<line x1="4" y1="21" x2="4" y2="14"/>'
+    '<line x1="4" y1="10" x2="4" y2="3"/>'
+    '<line x1="12" y1="21" x2="12" y2="12"/>'
+    '<line x1="12" y1="8" x2="12" y2="3"/>'
+    '<line x1="20" y1="21" x2="20" y2="16"/>'
+    '<line x1="20" y1="12" x2="20" y2="3"/>'
+    '<line x1="1" y1="14" x2="7" y2="14"/>'
+    '<line x1="9" y1="8" x2="15" y2="8"/>'
+    '<line x1="17" y1="16" x2="23" y2="16"/>'
+    "</svg>"
+)
 MENU_ITEMS: list[MenuItem] = [
     {"id": "dashboard", "label": "态势总览大屏", "path": "/", "icon": _DASHBOARD_SVG},
     {
@@ -82,6 +95,7 @@ MENU_ITEMS: list[MenuItem] = [
     {"id": "task", "label": "任务调度中心", "path": "/task", "icon": _TASK_SVG},
     {"id": "telemetry", "label": "带内全网遥测", "path": "/telemetry", "icon": _TELEMETRY_SVG},
     {"id": "compute", "label": "轻量算力感知", "path": "/compute", "icon": _COMPUTE_SVG},
+    {"id": "config", "label": "配置管控中心", "path": "/config", "icon": _CONFIG_SVG},
 ]
 
 

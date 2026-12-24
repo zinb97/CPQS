@@ -1,4 +1,4 @@
-"""iframe 壳路由：4 个外部子系统的页面。
+"""iframe 壳路由：5 个外部子系统的页面。
 
 页面内容由各自子系统服务控制，本路由仅渲染一个全屏 iframe + sandbox 属性。
 
@@ -23,26 +23,36 @@ router = APIRouter()
 #
 # `url_key` 是 `Settings` 的字段名，实际 URL 在请求时从
 # `request.app.state.settings` 取，因此环境变量改了立即生效。
+# 统一的 iframe sandbox 权限（allow-downloads 允许壳内页面导出/下载文件）
+_SHELL_SANDBOX = (
+    "allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+)
+
 SHELLS = {
     "/network": {
         "title": "网络管控中心",
         "url_key": "shell_network_url",
-        "sandbox": "allow-scripts allow-same-origin allow-forms allow-popups",
+        "sandbox": _SHELL_SANDBOX,
     },
     "/task": {
         "title": "任务调度中心",
         "url_key": "shell_task_url",
-        "sandbox": "allow-scripts allow-same-origin allow-forms allow-popups",
+        "sandbox": _SHELL_SANDBOX,
     },
     "/telemetry": {
         "title": "带内全网遥测",
         "url_key": "shell_telemetry_url",
-        "sandbox": "allow-scripts allow-same-origin allow-forms allow-popups",
+        "sandbox": _SHELL_SANDBOX,
     },
     "/compute": {
         "title": "轻量算力感知",
         "url_key": "shell_compute_url",
-        "sandbox": "allow-scripts allow-same-origin allow-forms allow-popups",
+        "sandbox": _SHELL_SANDBOX,
+    },
+    "/config": {
+        "title": "配置管控中心",
+        "url_key": "shell_config_url",
+        "sandbox": _SHELL_SANDBOX,
     },
 }
 

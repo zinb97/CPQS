@@ -134,9 +134,14 @@ python3 deploy-tool/deploy.py deploy --target X1 --dry-run
   - **`--wsapi-port` 不是控制器自己的参数**——`QoSController.py` 里没有 argparse，它是 `ryu-manager`（`ryu/app/wsgi.py`）的选项，默认 8080。所以 `/metrics`、Web UI、REST 全在这个 ryu-manager 端口上
   - **`QoSController/algo/` 是纯函数包**（`routing.py` 多目标加权 Dijkstra / `predict.py` EWMA+最小二乘趋势预测 / `deterministic.py` / **`optimize.py` 业务服务质量持续优化决策**：健康评分、有界水填充权重自适应、LB 参数微调、回滚判定与配置校验），与 ryu 解耦，控制器按 `ALGO_AVAILABLE` 可选导入、缺失时优雅降级（`optimize.py` 另有独立的 `OPT_ALGO_AVAILABLE` 守护）。`QoSController/CLAUDE.md` **没有收录这个目录**
   - **「业务服务质量持续优化」闭环引擎**（2026-12 新增）：闭环状态机与后台慢环在 `QoSController.py`（`run_optimization_cycle`，支持手动 `step` 或 `start` 后台自动循环），REST 在 `controllers/OptimizationController.py`（`/optimization/status|config|start|stop|step|history|rules|lb`），另有只读多模式选路对照接口 `GET /routing/path?src=&dst=&mode=smart|hop|latency|...`。控制器默认 `opt_enabled=False` 不自动干预既有业务；指标新增 `qos_opt_*` 与 `qos_lb_high_watermark`。**改这里必须保持 Python 3.8 语法兼容并用 `/usr/bin/python3.8 -m py_compile` 验证**；本机 `minexec`/`tc`/`ovs-vsctl` 已配 NOPASSWD sudo，测试可用 `sudo -n` 进命名空间打流/注 netem（但**绝不要调 `/stats/flowentry/clear`**——会误删 table-miss 导致全网转发断流）
+  - **三项能力运行时（BQS：`bqs_runtime.py` + `algo/snc.py`、`algo/compute_route.py`、`algo/lb_rl.py`，REST 在 `controllers/BQSController.py`）**：
+    - `POST/PUT /qos/rules` 支持显式 **`mode`** 字段（`hop` / `compute` / `snc` / `rl_lb`，优先于 `guarantee`）：`mode='hop'` 返回纯跳数最短路径（`guarantee` 置 `best_effort`），原地 `PUT /qos/rules/{id}` 传 `{'mode':'compute'}` 即按算力选路重算路径并保持规则 ID 不变。
+    - **算力路由不考虑存力**（`compute_route.py` 中 `storage` 权重恒为 0，`storage_load`/`storage_demand_mb` 参数仅为兼容签名保留）；计算节点默认映射 **全部超级核心（S1~S3，L1）与大区中心（R4~R8，L2）** 共 8 台交换机（各绑 4 个物理核），`PUT /compute/nodes` 传 `{'reset_core': true}` 可重置为该映射。
+    - 拥塞快环（默认 30ms 周期）检测到链路利用率 ≥0.75 或中间节点 CPU ≥0.8（连续 `hot_cycles=2` 个样本去抖）即自动重调度并等 OFPBarrierReply；`detect_to_install_ms` 从首次超阈值采样计时到收齐 Barrier，实测约 35~50ms（要求 ≤200ms）。事件在 `GET /routing/autopilot` 与 `/bqs/overview` 可只读查询。
+    - **Web 展示**：「网络管控中心」（`QoSController/static/index.html`）右上角按钮「业务服务质量持续优化」（`onclick="switchToBqsPage()"`，无 `target`、不开新窗口）在**当前窗口内直接把网络管控中心切换为业务服务质量持续优化页面**（给 `body` 加 `bqs-viewing` 隐藏主 `header`/`main`，显示 `#bqsPanelOverlay` 整页视图，改 `document.title` 并用 `history.pushState` 写入 `/?view=bqs&tab=...`；右上角「← 返回网络管控中心」`switchToNetworkPage()` 切回原拓扑页并 `network.redraw()`；支持浏览器前进/后退 `popstate`）。渲染逻辑在 `static/js/bqs_panel.js` + `static/bqs_panel.css`，为**只读可视化**，仅 `GET /bqs/overview` 与 `/topology/data`，无测试/试算/下发按钮。**当前页面只保留「算力路由优化」（默认进入）与「反馈负载均衡」两个 Tab**，「综合态势」和「服务保障」已移除；服务保障（SNC vs Dijkstra）直接运行 `python3 tests/test_tc1_snc_qos.py` 测试并由脚本内 `matplotlib.pyplot`（Agg 后端，中文字体）输出对比图 `tests/results/tc1_snc_vs_dijkstra_sla.png` 与 `tc1_snc_vs_dijkstra_delay.png`（`--plot-only` 可用上次结果仅重绘图）。算力/LB 测试结果由外部测试脚本 `POST /bqs/ui/summary` 写入（注意该接口整体覆盖 JSON，单脚本推送需读-改-写合并各自 `tc1/tc2/tc3` 分区，控制器重启后会从 `logs/bqs_ui_summary.json` 重新加载）。旧地址 `static/opt.html` 在当前窗口 `location.replace('/?view=bqs')`。
   - **`QoSController/CLAUDE.md` 有两处过时**：它声称存在 `app/` 目录（`ofctl_rest.py` 依赖之），实际 `ofctl_rest.py` 直接 import `ryu.lib.ofctl_v1_*`，仓库里没有 `app/`；它的 DPID 格式串 `00000000{L1}{L2:02x}0001` 只有 15 个 hex，而代码实际产出 16 个（`00000000{level:02x}{idx:02x}0001`，level 占 2 位）
 - `.claude/` — Claude Code 本地配置目录，`/.claude/` 在 `.gitignore` 中；**本 checkout 当前并不存在该目录**（不要假设里面有强制中文的 `settings.json`），但本项目文档与注释均使用简体中文
-- `.idea/`、`logs/`、`.run/`（已 `.gitignore`） — 非业务代码；`tests/` **现在是业务服务质量持续优化测试目录**（含测试大纲 12/13/14 共 15 个子测试脚本、`业务服务质量持续优化测试报告.md`/`.html`、`results/` 原始测量 JSON 与 `run_all_tests.py` 一键复现脚本）
+- `.idea/`、`logs/`、`.run/`（已 `.gitignore`） — 非业务代码；`tests/` 是三项能力的测试工具与证据目录：共享实测库 `bqs_env.py`、一键总控 `run_all_tests.py`、三个独立测试工具 `test_tc1_snc_qos.py`（**纯离线默认模式**，不访问控制器，直接调 `algo.snc`；6 步流水线每步打印并保存输入/输出且支持交互输入参数：1 生成 15 个随机拓扑 JSON→2 生成 600 流输入 `flows_input.json`→3 加载校验 SLA=`hops×12+4`→4 独立跑 SNC→5 重新读同一输入独立跑 Dijkstra→6 汇总并用 `matplotlib.pyplot` 输出对比 PNG；非交互加 `-y`，`run_all_tests.py` 自动传 `-y` 并置空 stdin）、`test_tc2_compute_route.py`（导出 `CR_COMPARE_PAIRS` 4 对必经 S2→S1 业务对，HTB 400M/netem 25ms 上注 330Mbps 专属端口 UDP，`mode='hop'` 建规则→原地 `PUT mode='compute'`，先核验流表转发、窗口内 20Mbps iperf3 UDP + 30个/对 ping、两次链路利用率采样求路径利用率之和，判据为优化组 UDP 实收吞吐高于 hop 组）、`test_tc3_feedback_lb.py`（`guarantee='rl_lb'` 规则链路/节点拥塞重调度含 Barrier 确认 ≤200ms）。原始结果写入 `tests/results/`。**测试直接面向 8080 控制器与既有 `cmnet` 拓扑**（注意 `/topology/data` 若混入非 L1~L4 的外部接入交换机需按 `level∈{1..4}` 过滤，CMNET 本体 58 台交换机、126 条有向链路）；`run_all_tests.py` 默认按精确 PID 干净重启 8080 ryu-manager（不重启 Mininet 进程），`--no-restart-controller` 复用运行中实例
 
 ## collector/ 架构要点
 
@@ -187,7 +192,7 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 - `node_system_type{type="virtual"|"board"|"physical"}` 由 **collector 判定**（值恒为 1，类型在 `type` 标签里）。判定信号按优先级：① 设备树 model 存在 → **开发板**；② DMI `product_name`/`bios_vendor` 含虚拟化厂商关键词**或** CPU flags 含 `hypervisor` → **虚拟机**；③ 其余 → **物理机**
 - **`hypervisor` flag 是最通用的虚拟化信号**，且不受 DMI 权限影响（`system_vendor` 多为 0400 root-only，非 root 读不到）
 - 实测样本：QEMU → `Standard PC (i440FX + PIIX, 1996)` + `SeaBIOS`；VMware → `VMware Virtual Platform`；物理机 → `2288H V6`/`NF5280M6`/`2288H V5`；开发板 → 无 DMI、有设备树
-- 本环境 17 个节点分布：**物理机 10、虚拟机 5（QEMU 4 + VMware 1）、开发板 2**
+- 本环境当前 **19 个在线节点**分布（Prometheus 实测）：**物理机 12、虚拟机 5（QEMU 4 + VMware 1）、开发板 2**（随机群扩容会变，以 `count by(type) (node_system_type)` 实时查询为准）
 - 展示：主机详情页标题下有类型徽章 + 「系统硬件」面板的「节点类型」行；集群详情页节点表有「类型」列。样式是 `.node-type` / `.node-type--virtual|board|physical`（`static/css/components.css`，亮色主题配色）
 
 数据源列表（/etc/os-release, /sys/class/dmi/id/*, /proc/stat, /proc/loadavg, /proc/meminfo, /proc/net/{snmp,dev,sockstat,netstat}, /proc/diskstats, /proc/mounts, /sys/class/thermal/thermal_zone*）和过滤规则（跳过 `loop*`, `lo`, `br*`, `docker*`, `veth*`, `b.*`，磁盘按 top-level 规则过滤）详见 `host_collector.py` 的 `_collect_all()` 与各 `_read_*` 方法。
@@ -213,12 +218,13 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 - `PrometheusClient` (`app/prometheus/client.py`) 异步封装 `/api/v1/{query,query_range,targets,labels}`；**所有异常路径返回安全空值**（让调用端走空状态展示而非抛错）
 - 生命周期：`main.py` 的 `lifespan` 启动时构造 `PrometheusClient` 与 `cluster_meta`，关闭时 `await app.state.prom.close()`（注意是 `PrometheusClient.close()`，不是 `aclose()`——`aclose()` 是它内层 `httpx.AsyncClient` 的方法）
 - **集群元数据只有「省份」没有「大区」**：`config/cluster_locations.yaml` 里已移除 `region` 字段（华中/东北那套），界面统一用 `province`（与 `china.json` 的 `properties.name` 对齐，供地图下钻）。大屏「算力资源分布」环形图按**省份**聚合，「算力中心负载 TOP6」显示 `名称（省份）`，集群列表/主机详情只有「省份」一列。改聚合口径时注意别把 `region` 写回去
-- **`cluster_locations.yaml` 里香橙派（orangePI）用的是示意坐标** `[113.6, 29.0]`，**不是真实部署位置**（实际位置未知）。原值 `[113.3, 28.1]` 与科大（keda）完全重合，地图上两点叠在一起、香橙派被科大的脉冲大点完全遮住。现放到科大的**东北方向**（+0.3° 经度 +0.9° 纬度，地图上约 12px），既能分开、又仍在科大附近。**这张地图横向比例极小**（0.1° 经度不足 1px），要拉开距离主要得靠纬度。拿到真实位置后直接改 yaml 即可
-- **集群坐标必须落在所属省份的界内**，否则省份下钻时该点被投影到省外、在省地图上**静默消失**（没有任何提示）。曾用 `[114.2, 29.1]`（已落在湖北境内）导致下钻湖南看不到香橙派。yaml 里已加注释警告
+- **`cluster_locations.yaml` 里 `orangePI`（显示名已改为「边缘节点」）用的是示意坐标** `[113.6, 28.4]`，**不是真实部署位置**。早期值 `[113.3, 28.1]` 与科大（keda）完全重合，两点在地图上叠在一起。现放在科大附近偏东的位置。**这张地图横向比例极小**（0.1° 经度不足 1px），要拉开距离主要得靠纬度。拿到真实位置后直接改 yaml 即可
+- **集群坐标必须落在所属省份的界内**，否则省份下钻时该点被投影到省外、在省地图上**静默消失**（没有任何提示）。曾用 `[114.2, 29.1]`（已落在湖北境内）导致下钻湖南看不到边缘节点
 - **省份下钻的缩放/居中算法**（`dashboard.js` 的 `buildMapOption()`）：`geoCenter` 用**点集包围盒中心**（不是质心——质心会被个别偏移坐标拉偏，导致点集偏离画面中心）；`geoZoom` 按 **`省图跨度 / 点集跨度 × 0.6`** 计算（`geo` 的 zoom 是相对该 geo 的 bbox 等比缩放，zoom=1 时整幅省图填满容器）。**不能用与省图尺寸无关的经验公式**（早先的 `5 + log2(1/maxSpan)` 会让点集跨度变大时 zoom 变小、省界出画，边缘点被推出可视范围）
 - **下钻时的坐标兜底**：`clampToProvince()` 把越出省界的坐标钳回该省 bbox（`provinceBBox` 在下钻时由 `featureBBox()` 从 china.json 算出）。这样即使坐标填错到邻省，点仍会显示在省界边缘而不是凭空消失
-- **科大（keda `[113.3,28.1]`）与株洲（zhuzhou `[113.1,27.8]`）坐标也很近**（地图上相距仅 2–3px），点位本身仍很近；新版 `dashboard.js` 通过 `LABEL_POS` 错开**标签文字方位**（科大左、株洲下、长沙右、香橙派上）避免文字互相遮挡（只调标签位置，不改经纬度）
-- **集群清单有两处来源，加集群必须同时改**：`prometheus/prometheus.yml` 注入 `cluster` 标签，`config/cluster_locations.yaml` 提供名称/省份/经纬度。当前两边已对齐为 6 个：`changsha`(长沙)、`keda`(科大)、`shenyang`(沈阳)、`zhuzhou`(株洲)、`guidian`(桂电)、`orangePI`(香橙派)。**backen 的集群列表以元数据为准**（`api.py` 里 `cids = list(cluster_meta.keys())`），不是以 Prometheus 实际的 `cluster` 标签为准——所以只改 `prometheus.yml` 而不加 yaml，该集群**在界面上完全看不到**（地图散点、资源管控集群列表都会漏）；反过来只加 yaml 则没有节点数据
+- **长沙（`[112.9,28.2]`）与科大（`[113.3,28.1]`）坐标很近**：`dashboard.js` 通过 `LABEL_POS = { keda: 'left', changsha: 'right', orangePI: 'top' }` 错开**标签文字方位**避免文字互相遮挡（只调标签位置，不改经纬度）
+- **集群清单有两处来源，加集群必须同时改**：`prometheus/prometheus.yml` 注入 `cluster` 标签，`config/cluster_locations.yaml` 提供名称/省份/经纬度。当前两边已对齐为 **7 个**：`changsha`(长沙)、`keda`(科大)、`shenyang`(沈阳)、`guidian`(桂电)、`nanjing`(南京)、`guangzhou`(广州)、`orangePI`(边缘节点)；`zhuzhou`（株洲）已移除（仓库与运行中的 `/opt/prometheus/prometheus.yml` 均已核实）。**backen 的集群列表以元数据为准**（`api.py` 里 `cids = list(cluster_meta.keys())`），不是以 Prometheus 实际的 `cluster` 标签为准——所以只改 `prometheus.yml` 而不加 yaml，该集群**在界面上完全看不到**（地图散点、资源管控集群列表都会漏）；反过来只加 yaml 则没有节点数据
+- **`guidian` 的 `province` 目前写的是 `桂林省`，而 `china.json` 里的名称是 `广西壮族自治区`**：按 `province` 精确匹配省名（大屏环形图按省份聚合、省份下钻）会对不上，改这里时注意与 `china.json` 的 `properties.name` 保持一致
 - 配置：`app/config.py` 的 frozen dataclass `Settings`，`from_env()` 读取环境变量
 - **前端资源的真实位置在 `backen/app/` 下，不是 `backen/` 下**：`app/templates/`（base/dashboard/health/shell/clusters/cluster_detail/host_detail/resource_base）与 `app/static/`（css/js/data/china.json/logo/vendor）。`main.py` 用 `BASE_DIR = Path(__file__).resolve().parent`（即 `app/`）挂载 Jinja2 与 `/static`，`PROJECT_DIR = BASE_DIR.parent`（即 `backen/`）只用于定位 `config/cluster_locations.yaml`。**`backen/templates/` 是空目录残留**、`backen/static/` 根本不存在
 - **资源管控三页（集群列表/集群详情/主机详情）为简约风，独立于 `.res-ui` 作用域**：专用样式 `app/static/css/resource.css`、共享工具 `app/static/js/resource.js`（格式化、图标+文字徽章、`kvRows()`、`ChartCard` 组件）由 `resource_base.html` 引入；改动不要写进全局 `layout.css`/`components.css` 以免影响 `/health` 与 iframe 壳。大屏（`dashboard.*`）为暗色科技风，样式全部收在 `.dashboard-screen` 下
@@ -255,7 +261,7 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 - `deploy.py`（约 2900 行）**只依赖 Python 标准库 + 系统 `ssh` 客户端**，不用 `rsync`/`scp`/pip 包
 - **八个子命令**：`list`（看服务器）、`group`（查看/修改分组）、`check`（只读预检：SSH 登录、目标目录可写、远端 `tar`/`/usr/bin/python3`）、`deploy`（打包并上传）、`start`/`stop`/`restart`/`status`（远端后台任务管理）。`group` 另有 5 个子命令 `list`/`add`/`remove`/`set`/`delete`。服务器清单、任务定义与全局默认在 `servers.json`
 - **远端后台任务**：`start` 用 `nohup setsid` 在远端拉起常驻进程（如 `collector/metrics_exporter.py`），PID 写 `/opt/CPQS/.run/<任务>.pid`，日志写 `/opt/CPQS/logs/<任务>.log`（两个目录已在 `.deployignore` 里排除，不会外发）。任务命令里的 Python 解释器**约定**用绝对路径 `/usr/bin/python3`（非交互 SSH 的 PATH 可能命中 conda/pyenv）——但这是**约定不是强制**，代码不会校验或改写命令；`check` 只会探测远端有没有这个解释器并告警。`stop` 停止前比对 `/proc/<pid>/cmdline` 防 PID 复用误杀；进程秒退会被检出并回报日志尾部。任务定义在 `servers.json` 的 `tasks` 段（内置默认 `collector`），支持每台服务器私有化覆盖（`enabled:false` 可关停）。`deploy --restart-tasks` 可在部署后自动重启任务
-- **`--target` 填的是 `servers.json` 里的 `name`**。当前清单为 **17 台**（以 `deploy.py list` 的输出为准，不要凭记忆写名字）：
+- **`--target` 填的是 `servers.json` 里的 `name`**。当前清单为 **19 台**（以 `deploy.py list` 的输出为准，不要凭记忆写名字）：
 
   | 服务器 | 登录用户 | 主机 | SSH 端口 | 分组 |
   |--------|----------|------|----------|------|
@@ -266,8 +272,9 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
   | `sy1`–`sy4` | u | 101.34.209.104 | 20021–20024 | `sy`,`sy1` |
   | `bpi1` / `bpi2` | HwHiAiUser | 62.234.30.254 | 1051 / 1052 | `bpi` |
   | `cs1`–`cs4` | chenyuansheng | 36.137.29.152 | 6000–6003 | `cs` |
+  | `nj1` / `nj2` | user1 | 1.13.160.106 | 6000 / 6001 | `nj` |
 
-  分组共 6 个：`kd`、`zz`、`sy`、`sy1`、`bpi`、`cs`。**注意服务器名与分组名是两套命名体系**（`X*`/`L*` 是机器名，`kd`/`zz`/`sy`/`bpi`/`cs` 是分组名），别混用。服务器可以属于多个分组（`sy1`–`sy4` 同属 `sy` 和 `sy1`）
+  分组共 7 个：`kd`、`zz`、`sy`、`sy1`、`bpi`、`cs`、`nj`。**注意服务器名、分组名、Prometheus `cluster` 标签是三套命名体系，端口也不通用**：SSH 端口 ≠ 指标抓取端口，分组名 ≠ `cluster` 标签（例如 `cs` 组 SSH 6000–6003 对应 `cluster=changsha` 的抓取目标 `36.137.29.152:9100–9103`；`bpi` 组 `62.234.30.254` 的 SSH 1051/1052 对应 `cluster=orangePI` 的抓取目标 `62.234.30.254:9151/9152`）。服务器可以属于多个分组（`sy1`–`sy4` 同属 `sy` 和 `sy1`）
 - **分组在 `servers.json` 顶层 `group` 段**（`{"kd": ["X1","X5"], ...}`），**不在 `servers[]` 里写 `group` 字段**；一台服务器可属于多个分组，`--group` 多选取并集。用 `deploy.py group list/add/remove/set/delete` 维护，写回是「临时文件 + 正式解析器校验 + `os.replace`」的原子操作。旧版 `servers[].group` 仍兼容读取（告警提示迁移），任一次 group 写操作会把它折叠进顶层 `group` 并删掉旧字段
 - 流水线：本地遍历源目录（应用排除规则）→ 生成 `tar.gz`（文件权限优先从 git 索引读取）→ 经 `ssh` 把归档从 stdin 传给远端 → 远端 `tar -xzf - -C /opt/CPQS` → 以 stdout 中的 `CPQS_DEPLOY_OK` 标记判定成功
 - **默认覆盖式部署**：同名文件被替换，但远端已有、本次归档中没有的文件**不会删除**（保护日志、`.env`、虚拟环境）。需要完全一致时由人工备份后清理
@@ -279,7 +286,7 @@ ARM 的 `/proc/cpuinfo` 与 x86 差别很大，采集器按下表适配：
 
 ## 验证
 
-仓库**无测试、无 linter 配置、无 CI**。只能做语法检查和构造级 dryrun：
+仓库**无 linter 配置、无 CI**；三项能力的端到端测试工具位于 `tests/`（运行 `python3 tests/run_all_tests.py` 一键复现，默认在 8080 主控制器与既有 `cmnet` 拓扑上实测并按精确 PID 干净重启 8080 ryu-manager，使用说明见 `tests/README.md`）。其余子系统只能做语法检查和构造级 dryrun：
 
 ```bash
 # collector（必须在 collector/ 目录下）

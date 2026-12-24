@@ -10,6 +10,7 @@
 .main-content:has(.res-ui) .resource-page {
   height: auto;
   overflow: visible;
+  flex-shrink: 0;
 }
 .resource-page {
   display: block;
@@ -51,6 +52,19 @@
 .res-ui [hidden] { display: none !important; }
 
 /* ===== 页头 ===== */
+/* 主机详情吸顶页头：向下滚动时面包屑、节点名称/徽章、副行与操作按钮固定在内容区顶部。
+   负外边距抵消 .main-content 的 20px/24px 内边距，使背景完整遮住下方滚过的卡片。 */
+.ru-sticky-head {
+  position: sticky;
+  top: -20px;
+  z-index: 30;
+  margin: -20px -24px 0;
+  padding: 20px 24px 12px;
+  background: #f5f7fa;
+  border-bottom: 1px solid var(--ru-border);
+}
+.ru-sticky-head .ru-crumb { margin-bottom: 8px; }
+
 .ru-crumb {
   display: flex;
   align-items: center;

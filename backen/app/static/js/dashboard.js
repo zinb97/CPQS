@@ -463,7 +463,7 @@
     const backBtn = $('#mapBack');
     if (backBtn) backBtn.hidden = true;
     const crumb = $('#mapCrumb');
-    if (crumb) crumb.textContent = '全国视图 · 点击省份或左上角胶囊下钻';
+    if (crumb) crumb.textContent = '全国视图';
     if (mapChart) mapChart.setOption(buildMapOption(), true);
   }
 
@@ -640,7 +640,6 @@
         <div class="cb-top"><span class="cb-name"><i class="cb-swatch" style="background:#00a888"></i>NPU 定点算力 (INT8)</span><span class="cb-val" style="color:#5eead4">${fmtTops(nf.int8)}</span></div>
         <div class="cb-sub"><span>${c.npu_cards != null ? c.npu_cards + ' 颗昇腾芯片' : '芯片数 —'}</span><span>FP16 换算 ${fmtFlops(nf.fp16)}</span></div>
       </div>
-      <div class="cb-note">INT8 为定点 TOPS，不与 FLOPS 相加。</div>
     </div>`;
   }
 

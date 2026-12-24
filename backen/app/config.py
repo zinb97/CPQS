@@ -55,6 +55,7 @@ class Settings:
     shell_task_url: str = "http://134.175.151.196:32000/cluster-manage"
     shell_telemetry_url: str = "http://134.175.151.196:39280/pages/vis.html"
     shell_compute_url: str = "http://134.175.151.196:8765"
+    shell_config_url: str = "http://134.175.151.196:39180/"
 
     @classmethod
     def from_env(cls) -> "Settings":
@@ -71,6 +72,7 @@ class Settings:
                 "SHELL_TELEMETRY_URL", cls.shell_telemetry_url
             ),
             shell_compute_url=os.getenv("SHELL_COMPUTE_URL", cls.shell_compute_url),
+            shell_config_url=os.getenv("SHELL_CONFIG_URL", cls.shell_config_url),
             health_probe_samples=int(
                 os.getenv("HEALTH_PROBE_SAMPLES", cls.health_probe_samples)
             ),
